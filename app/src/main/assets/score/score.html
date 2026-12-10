@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; background: #fff; color: #000; -webkit-tap-highlight-color: transparent; }
+  body { overflow-x: hidden; font-family: sans-serif; }
+  /* One long line scrolls sideways; wrapped music never needs to (a too-wide bar can still be reached) */
+  body.line, body.wide { overflow-x: auto; }
+  #status { padding: 24px 16px; color: #555; font-size: 15px; }
+  /* Shown over the music while it is engraved again (zoom, layout), so nothing jumps */
+  #busy { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 5; display: none;
+          background: rgba(30, 30, 36, 0.82); color: #fff; font-size: 13px; padding: 6px 12px; border-radius: 14px; }
+  #wrap { position: relative; }
+  #music { position: relative; transform-origin: 0 0; }
+  #music svg { display: block; overflow: visible; }
+  .shade { position: absolute; pointer-events: none; border-radius: 4px; }
+  #cur { background: rgba(21, 101, 192, 0.07); }
+  .loopbox { background: rgba(21, 101, 192, 0.13); }
+  #drag { background: rgba(21, 101, 192, 0.25); }
+  /* Parts other than yours are drawn lighter so your line stands out */
+  #music.dim g.staff.other, #music.dim g.layer.other { opacity: 0.5; }
+  #music g.note.on, #music g.note.on * { color: var(--other); fill: var(--other); }
+  #music g.note.on path { stroke: var(--other); }
+  #music g.note.on.mine, #music g.note.on.mine * { color: var(--mine); fill: var(--mine); }
+  #music g.note.on.mine path { stroke: var(--mine); }
+  #music g.note.on.mine text { font-weight: bold; }
+</style>
+</head>
+<body>
+<div id="status">Engraving the music…</div>
+<div id="busy">Engraving…</div>
+<div id="wrap"><div id="music"></div></div>
+<script src="layout.js"></script>
+<script>
+"use strict";
+// The page is driven from ui/ScoreView.kt: the app gives the MusicXML, bar starts (in quarter notes, from
+// PracticeScore, the same timeline the audio plays), your part and the layout settings; it calls cs.time(q)
+// as playback moves. The engraved result is saved by the app (keyed by the MusicXML, width, zoom and layout),
+// so reopening the player shows it at once and Verovio is only loaded when something must be engraved again.
+const app = window.ChoirScan;
+const BASE_SCALE = 42;
+const MIN_ZOOM = 0.5, MAX_ZOOM = 2.5;
+
+// Verovio spacing for each Spacing choice. "normal" opens up the gaps between staves and systems a little
+// compared with Verovio's defaults, so lyrics don't sit on the next staff.
+const SPACING = {
+  tight: { spacingStaff: 8, spacingSystem: 6, spacingLinear: 0.25, spacingNonLinear: 0.6, lyricTopMinMargin: 1.5 },
+  normal: { spacingStaff: 12, spacingSystem: 12, spacingLinear: 0.3, spacingNonLinear: 0.6, lyricTopMinMargin: 2.5 },
+  roomy: { spacingStaff: 16, spacingSystem: 18, spacingLinear: 0.42, spacingNonLinear: 0.55, lyricTopMinMargin: 3.5 },
+};
+const DEFAULT_LAYOUT = { staves: "all", lyrics: "all", verse: 0, text: 1, spacing: "normal", flow: "wrap" };
+
+const cs = (() => {
+  let tk = null;
+  let cfg = { barStarts: [], mine: -1, mineColor: "#E65100", otherColor: "#1565C0", zoom: 1, layout: DEFAULT_LAYOUT };
+  let zoom = 1;
+  let layout = Object.assign({}, DEFAULT_LAYOUT);
+  let notes = [];        // { id, on, off, part } in the app's quarter-note timeline
+  let measureIds = [];   // score order
+  let rects = [];        // page-space boxes of measures, same order
+  let barStarts = [];
+  let staves = [];       // staff n - 1 -> [{ part, voices: [lo, hi] }] (see layout.js)
+  let loadedKey = null;  // what the toolkit holds: the reshaped MusicXML's key
+  let q = 0;
+  let lit = new Set();
+  let curBar = -1;
+  let loop = null;
+  const music = document.getElementById("music");
+  const wrap = document.getElementById("wrap");
+
+  function status(text) {
+    const s = document.getElementById("status");
+    s.textContent = text || "";
+    s.style.display = text ? "block" : "none";
+  }
+  function busyNote(on) { document.getElementById("busy").style.display = on ? "block" : "none"; }
+
+  // Settings that change the reshaped MusicXML depend on your part only for some choices
+  function dependsOnMine() {
+    return layout.staves === "mine" || layout.staves === "bigmine" || layout.lyrics === "mine" || layout.staves === "pairs";
+  }
+  function xmlKey() {
+    return [layout.staves, layout.lyrics, layout.verse || 0, dependsOnMine() ? cfg.mine : "-"].join(",");
+  }
+  // Everything the engraving depends on besides the MusicXML, width and zoom (the app adds those)
+  function layoutKey() {
+    return [xmlKey(), layout.text, layout.spacing, layout.flow].join(",");
+  }
+
+  function width() { return document.documentElement.clientWidth || 400; }
+
+  function options() {
+    const scale = Math.round(BASE_SCALE * zoom);
+    const line = layout.flow === "line";
+    const sp = SPACING[layout.spacing] || SPACING.normal;
+    return Object.assign({
+      scale: scale,
+      // Never wider than the screen: a fixed minimum here made zoomed-in music run off the right edge
+      pageWidth: line ? 60000 : Math.max(200, Math.floor(width() * 100 / scale)),
+      adjustPageWidth: line,
+      pageHeight: 60000,
+      adjustPageHeight: true,
+      breaks: line ? "none" : "auto",
+      header: "none",
+      footer: "none",
+      condense: "none",
+      justifyVertically: false,
+      lyricSize: 4.5 * (layout.text || 1),
+      // Text in Liberation Serif, embedded in the SVG: Verovio spaces lyrics by its font's widths, and phones
+      // have no Times, so their wider stand-in serif made words run into each other
+      fontTextLiberation: true,
+      pageMarginLeft: 30, pageMarginRight: 30, pageMarginTop: 40, pageMarginBottom: 60,
+      svgAdditionalAttribute: ["staff@n", "layer@n"],
+    }, sp);
+  }
+
+  function render() {
+    const html = [];
+    for (let p = 1; p <= tk.getPageCount(); p++) html.push(tk.renderToSVG(p));
+    music.style.transform = "";
+    music.innerHTML = html.join("");
+  }
+
+  // Which original part a note belongs to, from its staff and Verovio layer
+  function partOf(staffN, layerN) {
+    const s = staves[staffN - 1];
+    if (!s) return -1;
+    if (s.length === 1) return s[0].part;
+    const v = s.find((x) => layerN >= x.voices[0] && layerN <= x.voices[1]);
+    return v ? v.part : s[0].part;
+  }
+
+  function decorate() {
+    music.querySelectorAll("g.mine").forEach((g) => g.classList.remove("mine"));
+    music.querySelectorAll("g.other").forEach((g) => g.classList.remove("other"));
+    const mine = cfg.mine;
+    // Lighten what isn't yours: whole staves, or the other voice's layer on a shared staff
+    if (mine >= 0) music.querySelectorAll("g.staff").forEach((g) => {
+      const n = parseInt(g.getAttribute("data-n") || "0", 10);
+      const s = staves[n - 1];
+      if (!s) return;
+      if (!s.some((x) => x.part === mine)) { g.classList.add("other"); return; }
+      if (s.length > 1) g.querySelectorAll("g.layer").forEach((l) => {
+        if (partOf(n, parseInt(l.getAttribute("data-n") || "0", 10)) !== mine) l.classList.add("other");
+      });
+    });
+    music.classList.toggle("dim", mine >= 0);
+    for (const n of notes) {
+      const el = document.getElementById(n.id);
+      if (el && n.part === mine) el.classList.add("mine");
+    }
+    document.body.classList.toggle("line", layout.flow === "line");
+    // A bar too wide for the screen (big zoom, many staves) spills past the page: let it scroll sideways
+    // instead of being cut off
+    music.style.minWidth = "";
+    const left = music.getBoundingClientRect().left;
+    let right = 0;
+    music.querySelectorAll("g.system").forEach((g) => { right = Math.max(right, g.getBoundingClientRect().right - left); });
+    const wide = layout.flow !== "line" && right > width() + 2;
+    if (wide) music.style.minWidth = Math.ceil(right + 16) + "px";
+    document.body.classList.toggle("wide", wide);
+    measureRects();
+    music.querySelectorAll("g.note.on").forEach((g) => g.classList.remove("on"));
+    lit = new Set();
+    curBar = -1;
+    draw();
+  }
+
+  function measureRects() {
+    const b = wrap.getBoundingClientRect();
+    rects = measureIds.map((id) => {
+      const el = document.getElementById(id);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left - b.left, y: r.top - b.top, w: r.width, h: r.height };
+    });
+  }
+
+  let engraver = null;
+  function loadVerovio() {
+    if (!engraver) engraver = new Promise((resolve, reject) => {
+      const el = document.createElement("script");
+      el.src = "verovio-toolkit-wasm.js";
+      el.onload = () => {
+        if (verovio.module.calledRun) resolve();
+        else verovio.module.onRuntimeInitialized = resolve;
+      };
+      el.onerror = () => reject(new Error("the music engraver is missing"));
+      document.head.appendChild(el);
+    });
+    return engraver;
+  }
+
+  // Engrave (or re-lay-out) with Verovio, then save the result for next time
+  async function engrave() {
+    await loadVerovio();
+    if (!tk) tk = new verovio.toolkit();
+    tk.setOptions(options());
+    const key = xmlKey();
+    if (loadedKey !== key) {
+      const original = app.musicXml();
+      let shaped = null;
+      try { shaped = ScoreLayout.apply(original, layout, cfg.mine); } catch (e) { shaped = null; }
+      // A layout that can't be applied to this music falls back to the file as it is
+      if (!shaped || !tk.loadData(shaped.xml)) {
+        if (!tk.loadData(original)) throw new Error("Verovio couldn't read the MusicXML");
+        const n = (original.match(/<part\s/g) || []).length;
+        shaped = { staves: Array.from({ length: n }, (_, k) => [{ part: k, voices: [0, 99] }]) };
+      }
+      staves = shaped.staves;
+      loadedKey = key;
+    } else {
+      tk.redoLayout();
+    }
+    // Times: Verovio gives quarter-note stamps; map them onto the app's bar starts bar by bar so the
+    // highlight follows exactly the timeline the audio uses (pickups, odd bar lengths).
+    const tm = tk.renderToTimemap({ includeMeasures: true });
+    const measureQ = {};
+    const on = {}, off = {};
+    for (const e of tm) {
+      if (e.measureOn) measureQ[e.measureOn] = e.qstamp;
+      (e.on || []).forEach((id) => { if (!(id in on)) on[id] = e.qstamp; });
+      (e.off || []).forEach((id) => { off[id] = e.qstamp; });
+    }
+    layout0(on, off, measureQ);
+    try {
+      app.saveCache(width(), zoom, layoutKey(), JSON.stringify({ svg: music.innerHTML, measureIds, notes, barStarts, staves }));
+    } catch (e) { /* only a speed-up */ }
+  }
+
+  function restore(json) {
+    const c = JSON.parse(json);
+    if (!c || !c.svg || !Array.isArray(c.measureIds) || !Array.isArray(c.notes) || !Array.isArray(c.barStarts) || !Array.isArray(c.staves)) return false;
+    music.style.transform = "";
+    music.innerHTML = c.svg;
+    measureIds = c.measureIds;
+    notes = c.notes;
+    barStarts = c.barStarts;
+    staves = c.staves;
+    loadedKey = null; // the toolkit (if any) holds something else; engrave() reloads when needed
+    decorate();
+    return true;
+  }
+
+  function cachedOrNull() {
+    try {
+      const c = app.cached(width(), zoom, layoutKey());
+      return c && restore(c);
+    } catch (e) { return false; }
+  }
+
+  async function load() {
+    try {
+      cfg = Object.assign(cfg, JSON.parse(app.config()));
+      zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cfg.zoom || 1));
+      layout = Object.assign({}, DEFAULT_LAYOUT, cfg.layout || {});
+      document.documentElement.style.setProperty("--mine", cfg.mineColor);
+      document.documentElement.style.setProperty("--other", cfg.otherColor);
+      lastWidth = width();
+      if (!cachedOrNull()) {
+        status("Engraving the music…");
+        // Let the message paint first
+        await new Promise((r) => setTimeout(r, 30));
+        await engrave();
+      }
+      status("");
+      app.ready(true, "");
+    } catch (err) {
+      status("Couldn't draw this music: " + err.message);
+      app.ready(false, String(err.message || err));
+    }
+  }
+
+  // The bar to keep in place across a re-layout: the one being played, else the top one on screen
+  function anchorBar() {
+    if (playingRecently()) return { k: curBar, y: null };
+    const b = wrap.getBoundingClientRect();
+    let best = -1;
+    rects.forEach((r, k) => {
+      if (!r || best >= 0) return;
+      if (r.y + b.top + r.h > 0 && r.x + b.left + r.w > 0) best = k;
+    });
+    return best >= 0 ? { k: best, y: rects[best].y + b.top, x: rects[best].x + b.left } : { k: curBar, y: null };
+  }
+  let lastTime = 0;
+  function playingRecently() { return Date.now() - lastTime < 1500; }
+
+  // Re-engrave after a zoom, width or layout change, keeping [anchor]'s bar where it was on screen
+  let busy = Promise.resolve();
+  let pending = 0;
+  function relayout(anchor) {
+    pending++;
+    busy = busy.then(async () => {
+      pending--;
+      if (pending > 0) return; // a newer change is queued: engrave once, for that
+      busyNote(true);
+      await new Promise((r) => setTimeout(r, 30));
+      try {
+        if (!cachedOrNull()) await engrave();
+        status("");
+      } catch (err) {
+        status("Couldn't draw this music: " + err.message);
+      }
+      busyNote(false);
+      const r = rects[anchor.k];
+      if (r) {
+        const b = wrap.getBoundingClientRect();
+        const docY = r.y + b.top + window.scrollY, docX = r.x + b.left + window.scrollX;
+        const wantY = anchor.y === null || anchor.y === undefined ? window.innerHeight * 0.12 : Math.max(0, anchor.y);
+        const wantX = anchor.x === null || anchor.x === undefined ? 12 : Math.max(0, anchor.x);
+        window.scrollTo({ top: Math.max(0, docY - wantY), left: layout.flow === "line" ? Math.max(0, docX - wantX) : 0 });
+      }
+    });
+  }
+
+  function layout0(on, off, measureQ) {
+    // Render to learn measure order and each note's measure, staff and layer
+    render();
+    const ms = Array.from(music.querySelectorAll("g.measure"));
+    measureIds = ms.map((m) => m.id);
+    const index = new Map(ms.map((m, k) => [m.id, k]));
+    const app0 = cfg.barStarts || [];
+    const sameBars = app0.length === ms.length + 1;
+    // Verovio's own start of each bar, filling bars that have no entry from the app's bar lengths
+    const vq = [];
+    for (let k = 0; k < ms.length; k++) {
+      let s = measureQ[ms[k].id];
+      if (s === undefined) s = k === 0 ? 0 : vq[k - 1] + (sameBars ? app0[k] - app0[k - 1] : 0);
+      vq.push(s);
+    }
+    barStarts = sameBars ? app0.slice() : vq.concat([vq.length ? vq[vq.length - 1] + 4 : 0]);
+    notes = [];
+    for (const id in on) {
+      const el = document.getElementById(id);
+      if (!el || !el.classList.contains("note")) continue;
+      const m = el.closest("g.measure");
+      const k = m ? index.get(m.id) : undefined;
+      if (k === undefined) continue;
+      const staffEl = el.closest("g.staff");
+      const layerEl = el.closest("g.layer");
+      const staffN = staffEl ? parseInt(staffEl.getAttribute("data-n") || "0", 10) : 0;
+      const layerN = layerEl ? parseInt(layerEl.getAttribute("data-n") || "0", 10) : 0;
+      const start = barStarts[k] + (on[id] - vq[k]);
+      const dur = Math.max(0, (off[id] !== undefined ? off[id] : on[id]) - on[id]);
+      notes.push({ id, on: start, off: start + dur, part: partOf(staffN, layerN) });
+    }
+    notes.sort((a, b) => a.on - b.on);
+    decorate();
+  }
+
+  function barAt(t) {
+    let k = 0;
+    while (k + 1 < barStarts.length - 1 && barStarts[k + 1] <= t + 1e-9) k++;
+    return k;
+  }
+
+  function place(div, r) {
+    div.style.left = r.x - 4 + "px";
+    div.style.top = r.y + "px";
+    div.style.width = r.w + 8 + "px";
+    div.style.height = r.h + "px";
+  }
+
+  function shade(id, cls, list) {
+    wrap.querySelectorAll("." + cls).forEach((d) => d.remove());
+    for (const r of list) {
+      if (!r) continue;
+      const d = document.createElement("div");
+      d.className = "shade " + cls;
+      if (id) d.id = id;
+      place(d, r);
+      wrap.insertBefore(d, music);
+    }
+  }
+
+  function draw() {
+    // Sounding notes
+    const now = new Set();
+    for (const n of notes) {
+      if (n.on > q + 1e-6) break;
+      if (q < n.off - 1e-6) now.add(n.id);
+    }
+    for (const id of lit) if (!now.has(id)) { const el = document.getElementById(id); if (el) el.classList.remove("on"); }
+    for (const id of now) if (!lit.has(id)) { const el = document.getElementById(id); if (el) el.classList.add("on"); }
+    lit = now;
+    // Current bar, and keep it on screen when it changes (not while a finger is on the music)
+    const k = barAt(q);
+    if (k !== curBar) {
+      curBar = k;
+      shade("cur", "curbar", [rects[k]]);
+      const r = rects[k];
+      if (r && !pinch && !touch) follow(r);
+    }
+    drawLoop();
+  }
+
+  function follow(r) {
+    const b = wrap.getBoundingClientRect();
+    const y = r.y + b.top + window.scrollY, x = r.x + b.left + window.scrollX;
+    const vh = window.innerHeight, vw = window.innerWidth;
+    const to = {};
+    if (y < window.scrollY + 4 || y + r.h > window.scrollY + vh - 4) to.top = Math.max(0, y - vh * 0.12);
+    if (layout.flow === "line" || document.body.classList.contains("wide")) {
+      if (x < window.scrollX + 4 || x + r.w > window.scrollX + vw - 4) to.left = Math.max(0, x - vw * 0.15);
+    }
+    if (to.top !== undefined || to.left !== undefined) window.scrollTo(Object.assign({ behavior: "smooth" }, to));
+  }
+
+  function drawLoop() {
+    if (!loop) { shade(null, "loopbox", []); return; }
+    const a = barAt(loop[0]);
+    const b = Math.max(a, barAt(loop[1] - 1e-6));
+    shade(null, "loopbox", rects.slice(a, b + 1));
+  }
+
+  // ---- Touch: tap a bar to play from it, drag sideways to loop bars (press and hold first when the music
+  // is one long line, where a sideways drag scrolls), pinch to resize the music
+  function measureAt(x, y) {
+    let best = -1, bestD = Infinity;
+    rects.forEach((r, k) => {
+      if (!r) return;
+      const dy = y < r.y ? r.y - y : y > r.y + r.h ? y - (r.y + r.h) : 0;
+      const dx = x < r.x ? r.x - x : x > r.x + r.w ? x - (r.x + r.w) : 0;
+      const d = dy * 1000 + dx;
+      if (d < bestD) { bestD = d; best = k; }
+    });
+    return best;
+  }
+  function local(clientX, clientY) {
+    const b = wrap.getBoundingClientRect();
+    return { x: clientX - b.left, y: clientY - b.top };
+  }
+
+  let touch = null;
+  let pinch = null;
+  let skipClick = false;
+  let holdTimer = 0;
+  function sideways() { return layout.flow === "line" || document.body.classList.contains("wide"); }
+
+  function startPinch(a, b) {
+    clearTimeout(holdTimer);
+    shade(null, "dragbox", []);
+    const mx = (a.clientX + b.clientX) / 2, my = (a.clientY + b.clientY) / 2;
+    const mb = music.getBoundingClientRect();
+    const p = local(mx, my);
+    const k = measureAt(p.x, p.y);
+    const r = rects[k];
+    // Grow around the point between the fingers; afterwards the bar there is put back at the same spot
+    music.style.transformOrigin = (mx - mb.left) + "px " + (my - mb.top) + "px";
+    pinch = {
+      d0: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)), r: 1,
+      anchor: r ? { k, y: my - (p.y - r.y), x: mx - (p.x - r.x) } : { k: curBar, y: null },
+      mx, my,
+    };
+    touch = null;
+  }
+
+  function endPinch(apply) {
+    const pz = pinch;
+    pinch = null;
+    skipClick = true;
+    const target = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * pz.r));
+    // Engrave again only when the size really changes (pinching past the largest or smallest size, or
+    // barely moving, used to engrave the same size again and look like the zoom was ignored)
+    if (apply && Math.round(BASE_SCALE * target) !== Math.round(BASE_SCALE * zoom) && Math.abs(pz.r - 1) > 0.04) {
+      // Keep the pinched size showing until the new engraving replaces it
+      const shown = target / zoom;
+      music.style.transform = "scale(" + shown + ")";
+      // Where the anchored bar's top-left ends up after the new engraving: scale its offset from the fingers
+      const a = pz.anchor;
+      if (a.y !== null && a.y !== undefined) {
+        a.y = pz.my + (a.y - pz.my) * shown;
+        a.x = pz.mx + (a.x - pz.mx) * shown;
+      }
+      zoom = target;
+      app.saveZoom(zoom);
+      relayout(a);
+    } else {
+      music.style.transform = "";
+      if (apply && pz.r > 1 && zoom >= MAX_ZOOM) hint("This is the largest size");
+      else if (apply && pz.r < 1 && zoom <= MIN_ZOOM) hint("This is the smallest size");
+    }
+  }
+
+  let hintTimer = 0;
+  function hint(text) {
+    const el = document.getElementById("busy");
+    el.textContent = text;
+    el.style.display = "block";
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => { el.style.display = "none"; el.textContent = "Engraving…"; }, 1400);
+  }
+
+  document.addEventListener("touchstart", (e) => {
+    if (e.touches.length >= 2) {
+      if (!pinch) startPinch(e.touches[0], e.touches[1]);
+      return;
+    }
+    if (pinch) return;
+    const t = e.touches[0];
+    const p = local(t.clientX, t.clientY);
+    touch = { x: t.clientX, y: t.clientY, p, k: measureAt(p.x, p.y), mode: null };
+    if (sideways()) {
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        if (touch && touch.mode === null) {
+          touch.mode = "loop";
+          touch.k2 = touch.k;
+          shade("drag", "dragbox", rects.slice(touch.k, touch.k + 1));
+        }
+      }, 450);
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchmove", (e) => {
+    if (pinch) {
+      e.preventDefault();
+      if (e.touches.length < 2) return;
+      const [a, b] = e.touches;
+      pinch.r = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d0;
+      // Show the size it will have (clamped), so a pinch past the limit visibly stops
+      const shown = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * pinch.r)) / zoom;
+      music.style.transform = "scale(" + shown + ")";
+      return;
+    }
+    if (!touch) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+    if (touch.mode === null) {
+      if (!sideways() && Math.abs(dx) > 18 && Math.abs(dx) > 2 * Math.abs(dy)) touch.mode = "loop";
+      else if (Math.abs(dy) > 10 || Math.abs(dx) > 10) { touch.mode = "scroll"; clearTimeout(holdTimer); }
+    }
+    if (touch.mode === "loop") {
+      e.preventDefault();
+      const p = local(t.clientX, touch.y);
+      const k = measureAt(p.x, touch.p.y);
+      touch.k2 = k;
+      const a = Math.min(touch.k, k), b = Math.max(touch.k, k);
+      shade("drag", "dragbox", rects.slice(a, b + 1));
+    }
+  }, { passive: false });
+
+  function touchEnd(e, cancelled) {
+    clearTimeout(holdTimer);
+    if (pinch) {
+      // Lifting one finger ends the pinch; a cancelled gesture (the system took it) is dropped, never left
+      // half-applied for the next touch to pick up
+      if (cancelled) endPinch(false);
+      else if (e.touches.length < 2) endPinch(true);
+      return;
+    }
+    if (touch && touch.mode === "loop") {
+      shade(null, "dragbox", []);
+      skipClick = true;
+      if (!cancelled) {
+        const a = Math.min(touch.k, touch.k2 ?? touch.k), b = Math.max(touch.k, touch.k2 ?? touch.k);
+        if (a >= 0) app.loop(barStarts[a], barStarts[b + 1]);
+      }
+    }
+    touch = null;
+  }
+  document.addEventListener("touchend", (e) => touchEnd(e, false));
+  document.addEventListener("touchcancel", (e) => touchEnd(e, true));
+
+  document.addEventListener("click", (e) => {
+    if (skipClick) { skipClick = false; return; }
+    const p = local(e.clientX, e.clientY);
+    const k = measureAt(p.x, p.y);
+    if (k >= 0) app.seek(barStarts[k]);
+  });
+
+  let lastWidth = 0;
+  window.addEventListener("resize", () => {
+    const w = width();
+    if (!measureIds.length || Math.abs(w - lastWidth) < 2) return;
+    lastWidth = w;
+    relayout(anchorBar());
+  });
+
+  setTimeout(load, 0);
+
+  return {
+    time(t) {
+      if (t !== q) lastTime = Date.now();
+      q = t;
+      if (measureIds.length) draw();
+    },
+    setLoop(a, b) { loop = a === null || a === undefined ? null : [a, b]; if (measureIds.length) drawLoop(); },
+    setMine(i) {
+      if (cfg.mine === i) return;
+      const before = layoutKey();
+      cfg.mine = i;
+      if (!measureIds.length) return;
+      if (layoutKey() !== before) relayout(anchorBar());
+      else decorate();
+    },
+    setLayout(json) {
+      const next = Object.assign({}, DEFAULT_LAYOUT, JSON.parse(json));
+      const before = layoutKey();
+      layout = next;
+      if (measureIds.length && layoutKey() !== before) relayout(anchorBar());
+    },
+  };
+})();
+</script>
+</body>
+</html>

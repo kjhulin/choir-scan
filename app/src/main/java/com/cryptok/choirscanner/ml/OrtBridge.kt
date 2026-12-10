@@ -1,0 +1,121 @@
+package com.cryptok.choirscanner.ml
+
+import ai.onnxruntime.OnnxJavaType
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Runs homr's ONNX models with ONNX Runtime for Android on behalf of the Python
+ * code (choirscan/ort_bridge.py). Sessions and tensors are referred to by integer
+ * handles so tensors that only flow between runs (the decoder cache) never get
+ * copied into Python.
+ */
+object OrtBridge {
+    private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
+    private val sessions = ConcurrentHashMap<Int, OrtSession>()
+    private val sessionByPath = ConcurrentHashMap<String, Int>()
+    private val tensors = ConcurrentHashMap<Int, OnnxTensor>()
+    private val nextId = AtomicInteger(1)
+
+    @JvmStatic
+    fun open(path: String): Int {
+        // homr creates a new session per image; reuse them, loading a model takes seconds.
+        sessionByPath[path]?.let { return it }
+        val options = OrtSession.SessionOptions().apply {
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+        }
+        val session = env.createSession(path, options)
+        val id = nextId.getAndIncrement()
+        sessions[id] = session
+        sessionByPath[path] = id
+        return id
+    }
+
+    @JvmStatic
+    fun inputNames(sessionId: Int): Array<String> = sessions.getValue(sessionId).inputNames.toTypedArray()
+
+    @JvmStatic
+    fun outputNames(sessionId: Int): Array<String> = sessions.getValue(sessionId).outputNames.toTypedArray()
+
+    @JvmStatic
+    fun tensor(data: ByteArray, shape: LongArray, dtype: String): Int {
+        val buffer = ByteBuffer.allocateDirect(data.size).order(ByteOrder.nativeOrder())
+        buffer.put(data)
+        buffer.rewind()
+        val tensor = when (dtype) {
+            "float32" -> OnnxTensor.createTensor(env, buffer.asFloatBuffer(), shape)
+            "float64" -> OnnxTensor.createTensor(env, buffer.asDoubleBuffer(), shape)
+            "int64" -> OnnxTensor.createTensor(env, buffer.asLongBuffer(), shape)
+            "int32" -> OnnxTensor.createTensor(env, buffer.asIntBuffer(), shape)
+            "float16" -> OnnxTensor.createTensor(env, buffer, shape, OnnxJavaType.FLOAT16)
+            "uint8" -> OnnxTensor.createTensor(env, buffer, shape, OnnxJavaType.UINT8)
+            "int8" -> OnnxTensor.createTensor(env, buffer, shape, OnnxJavaType.INT8)
+            "bool" -> OnnxTensor.createTensor(env, buffer, shape, OnnxJavaType.BOOL)
+            else -> throw IllegalArgumentException("Unsupported dtype $dtype")
+        }
+        return store(tensor)
+    }
+
+    @JvmStatic
+    fun run(sessionId: Int, names: Array<String>, handles: IntArray, outputNames: Array<String>): IntArray {
+        val session = sessions.getValue(sessionId)
+        val inputs = HashMap<String, OnnxTensor>(names.size)
+        names.forEachIndexed { i, name -> inputs[name] = tensors.getValue(handles[i]) }
+        // The Result is not closed on purpose: its tensors are handed out as handles
+        // and closed one by one in release().
+        val result = session.run(inputs, outputNames.toSet())
+        return IntArray(outputNames.size) { i ->
+            val value = result.get(outputNames[i]).orElseThrow {
+                IllegalStateException("Missing output ${outputNames[i]}")
+            }
+            store(value as OnnxTensor)
+        }
+    }
+
+    @JvmStatic
+    fun data(handle: Int): ByteArray {
+        val buffer = tensors.getValue(handle).byteBuffer
+        val bytes = ByteArray(buffer.remaining())
+        buffer.get(bytes)
+        return bytes
+    }
+
+    @JvmStatic
+    fun shape(handle: Int): LongArray = tensors.getValue(handle).info.shape
+
+    @JvmStatic
+    fun dtype(handle: Int): String = when (tensors.getValue(handle).info.type) {
+        OnnxJavaType.FLOAT -> "float32"
+        OnnxJavaType.DOUBLE -> "float64"
+        OnnxJavaType.INT64 -> "int64"
+        OnnxJavaType.INT32 -> "int32"
+        OnnxJavaType.FLOAT16 -> "float16"
+        OnnxJavaType.UINT8 -> "uint8"
+        OnnxJavaType.INT8 -> "int8"
+        OnnxJavaType.BOOL -> "bool"
+        else -> throw IllegalArgumentException("Unsupported tensor type")
+    }
+
+    @JvmStatic
+    fun release(handle: Int) {
+        tensors.remove(handle)?.close()
+    }
+
+    /** Frees every tensor still held, e.g. after a failed run. Sessions stay loaded. */
+    @JvmStatic
+    fun releaseAllTensors() {
+        tensors.keys.toList().forEach { release(it) }
+    }
+
+    private fun store(tensor: OnnxTensor): Int {
+        val id = nextId.getAndIncrement()
+        tensors[id] = tensor
+        return id
+    }
+}

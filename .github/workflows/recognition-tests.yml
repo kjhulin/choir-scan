@@ -1,0 +1,104 @@
+name: Recognition tests
+
+# Runs the same Python pipeline as the phone (Python 3.10, numpy 1.26) on the sample scores.
+#
+# Manual only (Actions tab > Recognition tests > Run workflow), to save Actions minutes on
+# this private repo: the same tests run for free in a Claude cloud session with
+# tests/run_all.sh, which is how pull requests that touch the pipeline are checked.
+on:
+  workflow_dispatch:
+    inputs:
+      no_cache:
+        description: "Run every neural-network call (ignore stored model outputs)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"   # show each score's result as it finishes
+  # homr's network outputs for the test images, reused while their input pixels and the
+  # inference code are unchanged (see tests/infer_cache.py); everything after them runs for real
+  CHOIRSCAN_INFER_CACHE: ~/.cache/choirscan-infer
+  CHOIRSCAN_INFER_CACHE_OFF: ${{ inputs.no_cache && '1' || '' }}
+
+jobs:
+  recognition-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: .github/workflows/recognition-tests.yml
+      - name: Install
+        run: pip install numpy==1.26.2 opencv-python-headless==4.5.5.64 pillow==11.0.0 typing_extensions onnxruntime music21
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/choirscan-models
+          key: homr-models-v0.7.1
+      - name: Restore stored network outputs
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/choirscan-infer
+          key: infer-${{ hashFiles('tests/infer_cache.py', 'app/src/main/python/choirscan/compat.py', 'app/src/main/python/homr/segmentation/**', 'app/src/main/python/homr/transformer/**') }}-${{ github.run_id }}
+          restore-keys: infer-${{ hashFiles('tests/infer_cache.py', 'app/src/main/python/choirscan/compat.py', 'app/src/main/python/homr/segmentation/**', 'app/src/main/python/homr/transformer/**') }}-
+      - name: Forget which outputs are new
+        run: rm -f ~/.cache/choirscan-infer/.new
+
+      - name: Lyric unit checks
+        run: python -I tests/test_lyrics_units.py
+      - name: Tempo mark unit checks
+        run: python -I tests/test_tempo_units.py
+      - name: Voice splitter unit checks
+        run: python -I tests/test_voices_units.py
+      - name: Rhythm repair units
+        run: python -I tests/test_rhythm_units.py
+      - name: Staff map guess unit checks
+        run: python -I tests/test_staffmap_units.py
+      - name: Bar counts (homr XML vs pipeline)
+        run: python -I tests/test_bar_count_units.py
+      - name: Candidate readings units
+        run: python -I tests/test_candidates_units.py
+      - name: Whole-bar readings units
+        run: python -I tests/test_readings_units.py
+      - name: Key signature units
+        run: python -I tests/test_keys_units.py
+      - name: Clef units
+        run: python -I tests/test_clefs_units.py
+      - name: Multi-measure rest and split bar units
+        run: python -I tests/test_multirest_units.py
+      - name: Staff starts and ends
+        run: python -I tests/test_staff_start.py
+      - name: Works without onnxruntime (as on the phone)
+        run: python -I tests/test_no_onnxruntime.py
+      - name: Run
+        run: python tests/run_tests.py --models ~/.cache/choirscan-models
+      - name: Staves that change between systems (solo staff, shared then split)
+        run: python tests/test_staff_changes.py --models ~/.cache/choirscan-models
+      - name: Piano and organ parts
+        run: python tests/test_keyboard.py --models ~/.cache/choirscan-models
+      - name: Works with OpenCV 4.5-style argument checks (as on the phone)
+        run: python tests/test_old_opencv.py --models ~/.cache/choirscan-models
+      - name: Staff labels on public-domain scores (scorecard)
+        run: python tests/test_corpus.py --models ~/.cache/choirscan-models
+      - name: Sections over several pages (joined pieces, banded segmentation)
+        run: python tests/test_multipage.py --models ~/.cache/choirscan-models
+      - name: Bars read right per voice (scoreboard)
+        run: python tests/scoreboard.py --models ~/.cache/choirscan-models
+
+      # Kept even when a test fails: the stored outputs are the networks', not the tests' verdicts
+      - name: Check for new network outputs
+        id: grew
+        if: always()
+        run: test -f ~/.cache/choirscan-infer/.new && echo save=1 >> "$GITHUB_OUTPUT" || true
+      - name: Store network outputs
+        if: always() && steps.grew.outputs.save == '1'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/choirscan-infer
+          key: infer-${{ hashFiles('tests/infer_cache.py', 'app/src/main/python/choirscan/compat.py', 'app/src/main/python/homr/segmentation/**', 'app/src/main/python/homr/transformer/**') }}-${{ github.run_id }}

@@ -1,0 +1,230 @@
+{
+ "bach_bwv244.10/clean": {
+  "choice_right": 0,
+  "right": 31,
+  "syllables_right": 0,
+  "wrong_unflagged": 1
+ },
+ "bach_bwv244.10/photo": {
+  "choice_right": 0,
+  "right": 24,
+  "syllables_right": 0,
+  "wrong_unflagged": 3
+ },
+ "bach_bwv57.8/clean": {
+  "choice_right": 0,
+  "right": 32,
+  "syllables_right": 18,
+  "wrong_unflagged": 0
+ },
+ "bach_bwv57.8/photo": {
+  "choice_right": 0,
+  "right": 31,
+  "syllables_right": 20,
+  "wrong_unflagged": 1
+ },
+ "bach_bwv66.6/clean": {
+  "choice_right": 0,
+  "right": 36,
+  "syllables_right": 0,
+  "wrong_unflagged": 0
+ },
+ "bach_bwv66.6/photo": {
+  "choice_right": 0,
+  "right": 36,
+  "syllables_right": 0,
+  "wrong_unflagged": 0
+ },
+ "bwv10.7_closed/clean": {
+  "choice_right": 0,
+  "right": 32,
+  "syllables_right": 17,
+  "wrong_unflagged": 0
+ },
+ "bwv10.7_closed/photo": {
+  "choice_right": 0,
+  "right": 31,
+  "syllables_right": 17,
+  "wrong_unflagged": 0
+ },
+ "bwv10.7_open/clean": {
+  "choice_right": 0,
+  "right": 32,
+  "syllables_right": 18,
+  "wrong_unflagged": 0
+ },
+ "bwv10.7_open/photo": {
+  "choice_right": 0,
+  "right": 32,
+  "syllables_right": 17,
+  "wrong_unflagged": 0
+ },
+ "bwv108.6_closed/clean": {
+  "choice_right": 0,
+  "right": 39,
+  "syllables_right": 30,
+  "wrong_unflagged": 0
+ },
+ "bwv108.6_closed/photo": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 30,
+  "wrong_unflagged": 0
+ },
+ "bwv108.6_open/clean": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 28,
+  "wrong_unflagged": 0
+ },
+ "bwv108.6_open/photo": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 28,
+  "wrong_unflagged": 0
+ },
+ "bwv140.7_closed/clean": {
+  "choice_right": 0,
+  "right": 36,
+  "syllables_right": 18,
+  "wrong_unflagged": 0
+ },
+ "bwv140.7_closed/photo": {
+  "choice_right": 0,
+  "right": 36,
+  "syllables_right": 26,
+  "wrong_unflagged": 0
+ },
+ "bwv140.7_open/clean": {
+  "choice_right": 0,
+  "right": 36,
+  "syllables_right": 25,
+  "wrong_unflagged": 0
+ },
+ "bwv140.7_open/photo": {
+  "choice_right": 0,
+  "right": 36,
+  "syllables_right": 25,
+  "wrong_unflagged": 0
+ },
+ "bwv144.6_closed/clean": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 25,
+  "wrong_unflagged": 0
+ },
+ "bwv144.6_closed/photo": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 25,
+  "wrong_unflagged": 0
+ },
+ "bwv144.6_open/clean": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 24,
+  "wrong_unflagged": 0
+ },
+ "bwv144.6_open/photo": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 23,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv101.7/clean": {
+  "choice_right": 0,
+  "right": 48,
+  "syllables_right": 37,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv101.7/photo": {
+  "choice_right": 0,
+  "right": 48,
+  "syllables_right": 37,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv102.7/clean": {
+  "choice_right": 0,
+  "right": 48,
+  "syllables_right": 37,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv102.7/photo": {
+  "choice_right": 0,
+  "right": 48,
+  "syllables_right": 37,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv103.6/clean": {
+  "choice_right": 0,
+  "right": 48,
+  "syllables_right": 34,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv103.6/photo": {
+  "choice_right": 0,
+  "right": 48,
+  "syllables_right": 34,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv104.6/clean": {
+  "choice_right": 0,
+  "right": 44,
+  "syllables_right": 36,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv104.6/photo": {
+  "choice_right": 0,
+  "right": 44,
+  "syllables_right": 36,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv11.6/clean": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 20,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv11.6/photo": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 20,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv110.7/clean": {
+  "choice_right": 0,
+  "right": 39,
+  "syllables_right": 36,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv110.7/photo": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 36,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv113.8/clean": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 31,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv113.8/photo": {
+  "choice_right": 0,
+  "right": 40,
+  "syllables_right": 31,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv114.7/clean": {
+  "choice_right": 0,
+  "right": 44,
+  "syllables_right": 36,
+  "wrong_unflagged": 0
+ },
+ "choral/bwv114.7/photo": {
+  "choice_right": 0,
+  "right": 44,
+  "syllables_right": 35,
+  "wrong_unflagged": 0
+ }
+}

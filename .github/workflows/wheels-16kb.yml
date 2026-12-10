@@ -1,0 +1,81 @@
+name: Build 16 KB Python wheels
+
+# Rebuilds the Chaquopy packages whose published Android builds are 4 KB aligned
+# (NumPy 1.26.2, OpenCV 4.5.1, FreeType for Pillow) with Chaquopy's own build-wheel tool,
+# which links with -z max-page-size=16384. The wheels are committed to third_party/wheels/,
+# and the app picks them up with pip --find-links (higher build number than Chaquopy's).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CHAQUOPY_REF: "17.2.0"      # matches the Gradle plugin version
+  TARGET: "3.10.22-0"         # Python target used by that plugin
+  ABI: arm64-v8a
+  BUILD_NUM: "16"
+
+jobs:
+  wheels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: chaquo/chaquopy
+          ref: ${{ env.CHAQUOPY_REF }}
+          path: chaquopy
+      # build-wheel itself needs 3.11+; python3.10 must also be on PATH for the target
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.10
+            3.12
+      - name: Set up build-wheel
+        run: |
+          sudo apt-get update && sudo apt-get install -y patchelf
+          pip install -r chaquopy/server/pypi/requirements.txt
+          chaquopy/target/download-target.sh chaquopy/maven/com/chaquo/python/target/$TARGET
+          # build-wheel 17.2 links both libpython3.so and libpython3.10.so to libpython.so and
+          # fails on the second; let the second (the real one) win.
+          sed -i 's/run(f"ln -s {filename}/run(f"ln -sf {filename}/' chaquopy/server/pypi/build-wheel.py
+          grep -q 'ln -sf {filename}' chaquopy/server/pypi/build-wheel.py
+          python -I tools/wheels-16kb/set_build_number.py chaquopy/server/pypi/packages $BUILD_NUM \
+            numpy opencv-python chaquopy-freetype
+      - name: Fetch host requirements
+        run: |
+          python -I tools/wheels-16kb/fetch_host_wheels.py chaquopy/server/pypi/dist $ABI cp310 \
+            chaquopy-openblas==0.2.20 chaquopy-libgfortran==4.9 chaquopy-libpng==1.6.34 \
+            chaquopy-libjpeg==1.5.3 numpy==1.23.3
+      - name: Build NumPy 1.26.2
+        working-directory: chaquopy/server/pypi
+        run: ./build-wheel.py --python 3.10 --abi $ABI numpy
+      - name: Build FreeType 2.9.1
+        working-directory: chaquopy/server/pypi
+        run: ./build-wheel.py --abi $ABI chaquopy-freetype
+      - name: Build OpenCV 4.5.1
+        working-directory: chaquopy/server/pypi
+        run: ./build-wheel.py --python 3.10 --abi $ABI opencv-python
+      - name: Collect and check
+        run: |
+          mkdir -p third_party/wheels
+          for p in numpy opencv-python chaquopy-freetype; do
+            cp chaquopy/server/pypi/dist/$p/*-$BUILD_NUM-*.whl third_party/wheels/
+          done
+          ls -la third_party/wheels
+          for w in third_party/wheels/*.whl; do python -I tests/check_16kb.py "$w" --strict; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-16kb
+          path: third_party/wheels/*.whl
+      - name: Commit wheels to this branch
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add third_party/wheels
+          git diff --cached --quiet && exit 0
+          git commit -m "Add 16 KB-aligned NumPy, OpenCV and FreeType wheels (built by CI run $GITHUB_RUN_ID)"
+          git push origin HEAD:$GITHUB_REF_NAME

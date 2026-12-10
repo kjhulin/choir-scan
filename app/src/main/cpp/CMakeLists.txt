@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(choirsynth C)
+add_library(choirsynth SHARED tsf_jni.c)
+target_compile_options(choirsynth PRIVATE -O2)
+target_link_libraries(choirsynth m)
+# Google Play requires 16 KB page-size support (Android 15+ devices may use 16 KB pages)
+target_link_options(choirsynth PRIVATE "-Wl,-z,max-page-size=16384")
+
+# MP3 export: LAME 3.100's encoder (LGPL-2.0, sources unmodified in lame/), see Mp3Encoder.kt
+file(GLOB LAME_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/lame/libmp3lame/*.c)
+add_library(choirmp3 SHARED mp3_jni.c ${LAME_SOURCES})
+target_compile_definitions(choirmp3 PRIVATE HAVE_CONFIG_H)
+target_include_directories(choirmp3 PRIVATE lame lame/include lame/libmp3lame)
+target_compile_options(choirmp3 PRIVATE -O2 -w)
+target_link_libraries(choirmp3 m)
+target_link_options(choirmp3 PRIVATE "-Wl,-z,max-page-size=16384")

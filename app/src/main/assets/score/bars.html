@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; background: #fff; color: #1b1b1f; -webkit-tap-highlight-color: transparent; }
+  body { font-family: sans-serif; padding: 4px 12px 16px; }
+  #status { padding: 24px 4px; color: #555; font-size: 15px; }
+  .card { border: 1.5px solid #c9c9d1; border-radius: 14px; margin: 10px 0; padding: 8px 10px 10px; }
+  .card.picked { border-color: #1565C0; background: rgba(21, 101, 192, 0.06); }
+  .head { display: flex; align-items: baseline; gap: 8px; font-size: 14px; color: #44464f; margin-bottom: 2px; }
+  .head b { color: #1b1b1f; font-size: 15px; }
+  .music svg { display: block; width: 100%; height: auto; }
+  .row { display: flex; gap: 10px; margin-top: 6px; }
+  button { flex: 1; font-size: 15px; padding: 11px 8px; border-radius: 22px; border: 1.5px solid #1565C0;
+           background: #fff; color: #1565C0; font-weight: 600; }
+  button.main { background: #1565C0; color: #fff; }
+  .card.picked button.main { background: #0d47a1; }
+</style>
+</head>
+<body>
+<div id="status">Drawing the readings…</div>
+<div id="cards"></div>
+<script>
+"use strict";
+// Driven from ui/CheckBarsScreen.kt: app.bar() gives the readings of one unsure bar as one-bar MusicXML
+// scores (BarChoices.miniScore); the user plays one (app.play) or picks it (app.pick). Kotlin calls
+// cs.show() whenever the bar changes.
+const app = window.ChoirScan;
+let tk = null;
+let engraver = null;
+
+function loadVerovio() {
+  if (!engraver) engraver = new Promise((resolve, reject) => {
+    const el = document.createElement("script");
+    el.src = "verovio-toolkit-wasm.js";
+    el.onload = () => {
+      if (verovio.module.calledRun) resolve();
+      else verovio.module.onRuntimeInitialized = resolve;
+    };
+    el.onerror = () => reject(new Error("the music engraver is missing"));
+    document.head.appendChild(el);
+  });
+  return engraver;
+}
+
+function status(text) {
+  const s = document.getElementById("status");
+  s.textContent = text || "";
+  s.style.display = text ? "block" : "none";
+}
+
+function engrave(xml) {
+  const w = (document.documentElement.clientWidth || 400) - 50;
+  const scale = 55;
+  tk.setOptions({
+    scale: scale,
+    pageWidth: Math.max(300, Math.floor(w * 100 / scale)),
+    pageHeight: 60000,
+    adjustPageHeight: true,
+    breaks: "none",
+    header: "none",
+    footer: "none",
+    pageMarginLeft: 10, pageMarginRight: 10, pageMarginTop: 10, pageMarginBottom: 10,
+  });
+  if (!tk.loadData(xml)) throw new Error("couldn't read a reading");
+  return tk.renderToSVG(1);
+}
+
+function esc(t) { const d = document.createElement("div"); d.textContent = t; return d.innerHTML; }
+
+const cs = {
+  async show() {
+    const cards = document.getElementById("cards");
+    try {
+      const bar = JSON.parse(app.bar());
+      cards.innerHTML = "";
+      status("Drawing the readings…");
+      await loadVerovio();
+      if (!tk) tk = new verovio.toolkit();
+      const only = bar.readings.length === 1;
+      bar.readings.forEach((r, i) => {
+        const card = document.createElement("div");
+        card.className = "card" + (bar.picked === i ? " picked" : "");
+        const title = only ? "As read" : (i === 0 ? "As read" : "Reading " + (i + 1));
+        const label = i === 0 || !r.label ? "" : r.label;
+        card.innerHTML =
+          '<div class="head"><b>' + esc(title) + "</b><span>" + esc(label) + "</span></div>" +
+          '<div class="music"></div>' +
+          '<div class="row"><button class="play">▶ Play</button><button class="main">' +
+          (bar.picked === i ? "✓ Chosen" : (only ? "It's right" : "This one")) + "</button></div>";
+        try {
+          card.querySelector(".music").innerHTML = engrave(r.xml);
+        } catch (e) {
+          card.querySelector(".music").textContent = "Couldn't draw this reading.";
+        }
+        card.querySelector(".play").onclick = () => app.play(i);
+        card.querySelector(".main").onclick = () => app.pick(i);
+        cards.appendChild(card);
+      });
+      status("");
+      window.scrollTo(0, 0);
+      app.ready(true, "");
+    } catch (err) {
+      status("Couldn't draw this bar: " + err.message);
+      app.ready(false, String(err.message || err));
+    }
+  },
+};
+cs.show();
+</script>
+</body>
+</html>

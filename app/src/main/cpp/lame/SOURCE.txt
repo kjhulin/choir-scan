@@ -1,0 +1,5 @@
+LAME 3.100 MP3 encoder, from https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+(sha256 ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e).
+Only the encoder library is included: libmp3lame/*.c and *.h (without mpglib_interface.c, the decoder hook),
+libmp3lame/vector/lame_intrin.h and include/lame.h, all unmodified. config.h is ours (Android build settings).
+Licence: GNU LGPL 2 (COPYING). It is built as its own shared library, libchoirmp3.so, so it can be replaced.

@@ -1,0 +1,23 @@
+{
+ "source": "music21 corpus: bach/bwv113.8, bars 1-10",
+ "layout": [
+  [
+   "S",
+   "A"
+  ],
+  [
+   "T",
+   "B"
+  ]
+ ],
+ "gt_codes": [
+  [
+   "S",
+   "A"
+  ],
+  [
+   "T",
+   "B"
+  ]
+ ]
+}

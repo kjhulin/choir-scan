@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 500" width="1024" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4338CA"/><stop offset="1" stop-color="#1E1B6B"/>
+    </linearGradient>
+    <clipPath id="hl"><rect x="430" y="120" width="70" height="260" rx="12"/></clipPath>
+    <g id="staff">
+      <path d="M0,190H1024M0,220H1024M0,250H1024M0,280H1024M0,310H1024" stroke-width="5" fill="none"/>
+    </g>
+  </defs>
+  <rect width="1024" height="500" fill="url(#bg)"/>
+  
+  <g font-family="Inter" fill="#FFFFFF">
+    <text x="72" y="215" font-size="84" font-weight="800" letter-spacing="-1.5">Choir Scan</text>
+    <text x="74" y="275" font-size="38" font-weight="500" opacity="0.95">Learn your part from any score</text>
+    <text x="74" y="340" font-size="27" font-weight="600" fill="#FBBF24">Free · No ads · Works offline</text>
+  </g>
+  <g transform="translate(640,40) scale(3.9)">
+    <rect x="46" y="28" width="17" height="52" rx="3.5" fill="#FBBF24"/>
+    <g fill="#fff" stroke="#fff">
+      <path d="M14,42H94M14,48H94M14,54H94M14,60H94M14,66H94" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+      <ellipse cx="36" cy="63" rx="5" ry="3.6" transform="rotate(-20 36 63)" stroke="none"/>
+      <rect x="39.6" y="36" width="2.2" height="26.5" stroke="none"/>
+      <ellipse cx="53" cy="57" rx="5" ry="3.6" transform="rotate(-20 53 57)" stroke="none"/>
+      <rect x="56.6" y="32" width="2.2" height="24.5" stroke="none"/>
+      <path d="M39.6,36 L58.8,32 L58.8,37.5 L39.6,41.5 Z" stroke="none"/>
+      <ellipse cx="72" cy="51" rx="5" ry="3.6" transform="rotate(-20 72 51)" stroke="none"/>
+      <rect x="75.6" y="26" width="2.2" height="24.5" stroke="none"/>
+      <path d="M77.8,26 c4,3 8,6 6,13 c-1.5,-4 -3.5,-6 -6,-7 z" stroke="none"/>
+    </g><g clip-path="url(#hl2)" fill="#1E1B6B" stroke="#1E1B6B">
+      <path d="M14,42H94M14,48H94M14,54H94M14,60H94M14,66H94" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+      <ellipse cx="36" cy="63" rx="5" ry="3.6" transform="rotate(-20 36 63)" stroke="none"/>
+      <rect x="39.6" y="36" width="2.2" height="26.5" stroke="none"/>
+      <ellipse cx="53" cy="57" rx="5" ry="3.6" transform="rotate(-20 53 57)" stroke="none"/>
+      <rect x="56.6" y="32" width="2.2" height="24.5" stroke="none"/>
+      <path d="M39.6,36 L58.8,32 L58.8,37.5 L39.6,41.5 Z" stroke="none"/>
+      <ellipse cx="72" cy="51" rx="5" ry="3.6" transform="rotate(-20 72 51)" stroke="none"/>
+      <rect x="75.6" y="26" width="2.2" height="24.5" stroke="none"/>
+      <path d="M77.8,26 c4,3 8,6 6,13 c-1.5,-4 -3.5,-6 -6,-7 z" stroke="none"/>
+    </g><clipPath id="hl2"><rect x="46" y="28" width="17" height="52" rx="3.5"/></clipPath>
+  </g>
+</svg>

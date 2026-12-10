@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Choir Scan icon: a staff with an amber playhead; monochrome (themed icons) -->
+    <group android:scaleX="0.86" android:scaleY="0.86" android:pivotX="54" android:pivotY="54">
+        <path android:fillColor="#FFFFFF" android:fillAlpha="0.45" android:pathData="M49.5,28h10a3.5,3.5 0,0 1,3.5 3.5v45a3.5,3.5 0,0 1,-3.5 3.5h-10a3.5,3.5 0,0 1,-3.5 -3.5v-45a3.5,3.5 0,0 1,3.5 -3.5z" />
+        <group>
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:strokeLineCap="round"
+            android:pathData="M24,42H84M24,48H84M24,54H84M24,60H84M24,66H84" />
+        <path android:fillColor="#FFFFFF" android:pathData="M39.6,36h2.2v26.5h-2.2zM56.6,32h2.2v24.5h-2.2zM39.6,36L58.8,32L58.8,37.5L39.6,41.5ZM75.6,26h2.2v24.5h-2.2zM77.8,26c4,3 8,6 6,13c-1.5,-4 -3.5,-6 -6,-7z" />
+        <group android:rotation="-20" android:pivotX="36" android:pivotY="63">
+            <path android:fillColor="#FFFFFF" android:pathData="M31,63a5,3.6 0,1 0,10 0a5,3.6 0,1 0,-10 0z" />
+        </group>
+        <group android:rotation="-20" android:pivotX="53" android:pivotY="57">
+            <path android:fillColor="#FFFFFF" android:pathData="M48,57a5,3.6 0,1 0,10 0a5,3.6 0,1 0,-10 0z" />
+        </group>
+        <group android:rotation="-20" android:pivotX="72" android:pivotY="51">
+            <path android:fillColor="#FFFFFF" android:pathData="M67,51a5,3.6 0,1 0,10 0a5,3.6 0,1 0,-10 0z" />
+        </group>
+        </group>
+    </group>
+</vector>

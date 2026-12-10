@@ -1,0 +1,20 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.kotlin/
+__pycache__/
+*.pyc
+# models are downloaded by the app, never committed
+*.onnx
+!app/debug.keystore
+tests/out/
+.venv-tests/
+app/.cxx/
+# Play upload key settings (tools/release-bundle.ps1); the keystore itself lives outside the repo
+keystore.properties
+*.jks
+app/release/
