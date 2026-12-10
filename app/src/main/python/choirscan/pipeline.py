@@ -24,24 +24,17 @@ from homr.system_repair import repair_systems  # noqa: E402
 from homr.transformer.configs import Config, default_config  # noqa: E402
 from homr.transformer.vocabulary import EncodedSymbol  # noqa: E402
 
-from choirscan import barlines, clefs, multirest, strays, triplets  # noqa: E402
+from choirscan import barlines, clefs, model_files, multirest, strays, triplets  # noqa: E402
 
 Progress = Callable[[str, float], None]
 
-MODEL_BASE_URL = "https://github.com/liebharc/homr/releases/download/onnx_checkpoints/"
-
-
-def required_models() -> list[dict[str, str]]:
-    """The model files homr needs on the CPU, and the zip each one comes in."""
+def required_models() -> list[dict[str, object]]:
+    """The model files homr needs on the CPU, and where to download each one (model_files)."""
     from homr import number_recognition  # noqa: PLC0415
 
     paths = [segnet_path_onnx, default_config.filepaths.encoder_path, default_config.filepaths.decoder_path,
              number_recognition.model_path]
-    result = []
-    for p in paths:
-        name = os.path.basename(p)
-        result.append({"file": name, "url": MODEL_BASE_URL + name.split(".")[0] + ".zip"})
-    return result
+    return [model_files.source(os.path.basename(p)) for p in paths]
 
 
 Labels = list[list[str]]  # singers on each 5-line staff of one system, top to bottom

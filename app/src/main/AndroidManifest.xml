@@ -3,6 +3,8 @@
 
     <!-- Only used once, to download the recognition models. Scores never leave the phone. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To ask before the one-time model download on mobile data. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Reading music keeps going when the app is left or the screen turns off: a foreground
          service with a progress notification, and a wake lock while it works (work/ScanService.kt). -->
@@ -18,6 +20,7 @@
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:largeHeap="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.ChoirScan">
         <activity

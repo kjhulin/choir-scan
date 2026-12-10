@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The only network use is the one-time model download from GitHub releases. Android 7.0
+  (API 24) doesn't have the roots GitHub's certificates chain to now (ISRG Root X1 came in
+  7.1.1; Sectigo's 2021 roots later still), so the download failed there with "Trust anchor
+  for certification path not found". These roots are added next to the system ones (never
+  instead of them); they come from Mozilla's CA list:
+    ca_isrg_root_x1  ISRG Root X1   SHA-256 96:BC:EC:06:26:49:76:F3:74:60:77:9A:CF:28:C5:A7:CF:E8:A3:C0:AA:E1:1A:8F:FC:EE:05:C0:BD:DF:08:C6
+    ca_isrg_root_x2  ISRG Root X2
+    ca_sectigo_e46   Sectigo Public Server Authentication Root E46  SHA-256 C9:0F:26:F0:FB:1B:40:18:B2:22:27:51:9B:5C:A2:B5:3E:2C:A5:B3:BE:5C:F1:8E:FE:1B:EF:47:38:0C:53:83
+    ca_sectigo_r46   Sectigo Public Server Authentication Root R46
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/ca_isrg_root_x1" />
+            <certificates src="@raw/ca_isrg_root_x2" />
+            <certificates src="@raw/ca_sectigo_e46" />
+            <certificates src="@raw/ca_sectigo_r46" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

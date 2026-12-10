@@ -8,7 +8,7 @@ for ML Kit.
     pip install numpy==1.26.2 opencv-python-headless==4.5.5.64 pillow typing_extensions onnxruntime music21
     python tests/run_tests.py --models ~/.cache/choirscan-models
 """
-import argparse, glob, json, os, sys, time, urllib.request, warnings, zipfile, io
+import argparse, glob, hashlib, json, os, sys, time, urllib.request, warnings, zipfile, io
 warnings.filterwarnings("ignore")
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "app", "src", "main", "python"))
@@ -27,9 +27,20 @@ from choirscan import app  # noqa: E402
 os.makedirs(args.models, exist_ok=True)
 for m in json.loads(app.required_models_json()):
     if not os.path.exists(os.path.join(args.models, m["file"])):
-        print("downloading", m["url"])
-        data = urllib.request.urlopen(m["url"]).read()
-        zipfile.ZipFile(io.BytesIO(data)).extractall(args.models)
+        for url in m["urls"]:  # our mirror first, then homr's own release
+            print("downloading", url)
+            try:
+                data = urllib.request.urlopen(url).read()
+            except OSError as e:
+                print("  failed:", e)
+                continue
+            if m["sha256"] and hashlib.sha256(data).hexdigest() != m["sha256"]:
+                print("  wrong checksum")
+                continue
+            zipfile.ZipFile(io.BytesIO(data)).extractall(args.models)
+            break
+        else:
+            sys.exit(f"could not download {m['file']}")
 bridge = FakeBridge()
 app.setup(args.models, bridge)
 
