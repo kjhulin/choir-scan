@@ -84,7 +84,7 @@ fun StaffMapScreen(vm: AppViewModel) {
     if (part != null && part !in choices) part = null
 
     Page("Who's on each staff?", onBack = vm::backToCrop) { mod ->
-        Column(mod.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(mod.fillMaxSize().verticalScroll(rememberScrollState(), flingBehavior = rememberQuickStopFling()).padding(16.dp)) {
             Text(
                 "Each staff found is outlined. Tap a staff to change who sings or plays it (Pno for piano, Org for organ). " +
                     "A change also applies to the other lines of music with the same parts, unless you say otherwise.",
@@ -120,9 +120,12 @@ fun StaffMapScreen(vm: AppViewModel) {
             Spacer(Modifier.size(16.dp))
             Text("Which part is yours?", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Picks, never toggles off: a second tap on your part (when the first seemed not to take)
+                // used to clear it and save the section for all parts
                 choices.forEach { v ->
-                    FilterChip(selected = part == v, onClick = { part = if (part == v) null else v }, label = { Text(Layouts.name(v)) })
+                    FilterChip(selected = part == v, onClick = { part = v }, label = { Text(Layouts.name(v)) })
                 }
+                FilterChip(selected = part == null, onClick = { part = null }, label = { Text("Not sure yet") })
             }
             Text(
                 "If your part splits (Tenor 1 and Tenor 2), you can pick which one after the music is read.",

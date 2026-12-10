@@ -6,10 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -83,7 +80,7 @@ data class MusicLayout(
 fun MusicLayoutPanel(layout: MusicLayout, verses: Int, hasMine: Boolean, onChange: (MusicLayout) -> Unit) {
     Card(Modifier.fillMaxWidth().padding(8.dp)) {
         Column(
-            Modifier.padding(12.dp).heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+            Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Choice("Staves", MusicLayout.Staves.entries, layout.staves, { it.label },

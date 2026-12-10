@@ -88,6 +88,33 @@ _BAND = 2560  # rows per band, a multiple of the 160-row step
 _KEEP_MARGIN = 320  # rows dropped at each inner band edge (two steps)
 
 
+# Progress while the staff finder (homr's segnet) runs, the longest quiet stretch of a reading: set
+# segnet_progress to a callable taking 0..1 and it is called after each batch of patches.
+segnet_progress = None
+_seg = {"total": 0, "done": 0}
+
+
+def _patches(h: int, w: int, step: int, win: int) -> int:
+    return len(range(0, max(h, win), step)) * len(range(0, max(w, win), step))
+
+
+def _counted(run_batch):
+    @_functools.wraps(run_batch)
+    def run(self, input_data):
+        out = run_batch(self, input_data)
+        _seg["done"] += int(input_data.shape[0])
+        hook = segnet_progress
+        if hook is not None and _seg["total"] > 0:
+            try:
+                hook(min(1.0, _seg["done"] / _seg["total"]))
+            except Exception:  # noqa: BLE001 - progress must never break a reading
+                pass
+        return out
+
+    run._choirscan_counted = True  # type: ignore[attr-defined]
+    return run
+
+
 def _banded(inference):
     @_functools.wraps(inference)
     def run(image_org, use_gpu_inference, batch_size, step_size, win_size):
@@ -95,14 +122,24 @@ def _banded(inference):
         step = step_size if step_size > 0 else win_size // 2
         band = max(_BAND // step, 4) * step
         margin = max(_KEEP_MARGIN // step, 2) * step
+        w = image_org.shape[1]
         if h <= band + 2 * margin or band - 2 * margin <= 0:
+            _seg.update(total=_patches(h, w, step, win_size), done=0)
             return inference(image_org, use_gpu_inference, batch_size, step_size, win_size)
-        masks = None
+        # The bands, worked out first so progress knows the whole job
+        bands = []
         y0 = 0
         while True:
             # The last band runs to the bottom and is never shorter than a band
             last = h - y0 <= 2 * band - 2 * margin
             y1 = h if last else y0 + band
+            bands.append((y0, y1, last))
+            if last:
+                break
+            y0 += band - 2 * margin
+        _seg.update(total=sum(_patches(b - a, w, step, win_size) for a, b, _ in bands), done=0)
+        masks = None
+        for y0, y1, last in bands:
             out = inference(image_org[y0:y1], use_gpu_inference, batch_size, step_size, win_size)
             if masks is None:
                 masks = [_np.zeros((h,) + m.shape[1:], dtype=m.dtype) for m in out]
@@ -110,9 +147,6 @@ def _banded(inference):
             keep1 = (y1 - y0) if last else (y1 - y0 - margin)
             for full, part in zip(masks, out):
                 full[y0 + keep0 : y0 + keep1] = part[keep0:keep1]
-            if last:
-                break
-            y0 += band - 2 * margin
         return tuple(masks)
 
     run._choirscan_banded = True  # type: ignore[attr-defined]
@@ -124,5 +158,7 @@ try:
 
     if not getattr(_segnet.inference, "_choirscan_banded", False):
         _segnet.inference = _banded(_segnet.inference)
+    if not getattr(_segnet.Segnet.run, "_choirscan_counted", False):
+        _segnet.Segnet.run = _counted(_segnet.Segnet.run)
 except ImportError:  # homr not on the path (unit tests of other modules)
     pass

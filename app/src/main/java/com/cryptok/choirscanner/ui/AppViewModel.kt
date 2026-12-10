@@ -24,7 +24,10 @@ import com.cryptok.choirscanner.data.SongTitle
 import com.cryptok.choirscanner.data.StaffLayout
 import com.cryptok.choirscanner.data.StaffMap
 import com.cryptok.choirscanner.ml.LabelCheck
+import com.cryptok.choirscanner.ml.Memory
 import com.cryptok.choirscanner.ml.ModelManager
+import com.cryptok.choirscanner.ml.OrtBridge
+import com.cryptok.choirscanner.ml.Network
 import com.cryptok.choirscanner.ml.PagePiece
 import com.cryptok.choirscanner.ml.PageProgress
 import com.cryptok.choirscanner.ml.RecognitionException
@@ -71,7 +74,16 @@ sealed interface Screen {
     data object NextPage : Screen
     data object Crop : Screen
     data object Layout : Screen
-    data class Download(val text: String, val fraction: Float, val error: String? = null) : Screen
+    /**
+     * The one-time model download. [askMobileData] = waiting for a yes before using mobile data
+     * (download not started); [error] = it stopped, with Try again.
+     */
+    data class Download(
+        val text: String,
+        val fraction: Float,
+        val error: String? = null,
+        val askMobileData: Boolean = false,
+    ) : Screen
     data class Processing(val stage: String, val fraction: Float) : Screen
     data class Review(val result: RecognitionResult) : Screen
     data class Saved(val section: Section) : Screen
@@ -88,6 +100,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("choirscan", Context.MODE_PRIVATE)
     val store = SectionStore(app)
     private val models = ModelManager(app)
+    /** Yes to the model download on mobile data, for this run of the app. */
+    private var mobileDataOk = false
+    @Volatile private var downloadCancelled = false
     private val recognizer = Recognizer(models)
 
     private val _screen = MutableStateFlow<Screen>(Screen.Home)
@@ -555,7 +570,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Joins [pieces] into crop.png and reads their words, page by page. */
     private suspend fun joinPieces() {
         val dir = workDir ?: return
-        _screen.value = Screen.Processing("Joining ${pieces.size} pages", 0.1f)
+        _screen.value = Screen.Processing(if (pieces.size == 1) "Preparing the page" else "Joining ${pieces.size} pages", 0.1f)
         val image = File(dir, "crop.png")
         val placed = recognizer.stitch(pieces.map { it.file }, image)
         placedPages = pieces.zip(placed) { p, at -> PagePiece(p.file, at) }
@@ -648,18 +663,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pending = block
         viewModelScope.launch {
             val watch = keepGoingInBackground()
+            OrtBridge.hold()
             try {
                 if (withContext(Dispatchers.Default) { models.missing() }.isNotEmpty()) {
                     downloadModels()
-                    if (_screen.value is Screen.Download) return@launch
+                    if (_screen.value is Screen.Download || downloadCancelled) return@launch
                 }
                 pending = null
                 block()
             } catch (e: Exception) {
                 fail(failure, e)
             } finally {
+                OrtBridge.letGo()
                 watch.cancel()
                 finishedInBackground()
+                // On phones with little memory, don't keep ~1 GB of models and buffers loaded
+                // while the user saves and practices; the next read loads them again
+                if (Memory.isLow(ctx)) withContext(Dispatchers.Default) { Memory.freeModels() }
             }
         }
     }
@@ -683,7 +703,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val page = if (pages > 1 && at != null) " (page ${pageNumber(at)}, ${at + 1} of $pages)" else ""
             BackgroundWork.Progress(s.stage + page, s.fraction)
         }
-        is Screen.Download -> if (s.error == null) BackgroundWork.Progress(s.text, s.fraction) else null
+        is Screen.Download ->
+            if (s.error == null && !s.askMobileData) BackgroundWork.Progress(s.text, s.fraction, "Downloading the music reader") else null
         else -> null
     }
 
@@ -693,7 +714,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Screen.Layout -> "Staves found" to "Tap to check who sings on each staff, then the notes are read."
             is Screen.Review -> "Music read" to "${s.result.measures} bars. Tap to choose the bars to practice and save."
             is Screen.Failed -> "Couldn't read the music" to s.message
-            is Screen.Download -> if (s.error != null) "The download didn't finish" to "Tap to try again." else null to null
+            is Screen.Download -> when {
+                s.askMobileData -> "Download on mobile data?" to "Tap to choose: download now, or wait for Wi-Fi."
+                s.error != null -> "The download didn't finish" to "Tap to try again. It picks up where it stopped."
+                else -> null to null
+            }
             else -> null to null
         }
         BackgroundWork.finish(ctx, title, text)
@@ -701,6 +726,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun retryDownload() {
         pending?.let { withModels("Something went wrong", it) }
+    }
+
+    /** The user said yes to downloading the models on mobile data (asked again next app start). */
+    fun downloadOnMobileData() {
+        mobileDataOk = true
+        retryDownload()
+    }
+
+    /** Keeps the scan on the download screen until the user is on Wi-Fi and taps Try again. */
+    fun waitForWifi() {
+        _screen.value = Screen.Download("Connect to Wi-Fi, then tap Try again. Your pages stay here.", 0f, "Waiting for Wi-Fi")
+    }
+
+    /** Stops the model download (what arrived is kept for next time) and leaves this section. */
+    fun cancelDownload() {
+        downloadCancelled = true
+        models.cancel()
+        discard()
     }
 
     /** crop.png of the section: written here for one page, already joined for several. */
@@ -741,19 +784,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun downloadModels() {
-        _screen.value = Screen.Download("Downloading the music reader (once, about 175 MB)…", 0f)
+        downloadCancelled = false
+        val todo = withContext(Dispatchers.IO) { models.missing() }
+        val mb = withContext(Dispatchers.IO) { models.missingBytes(todo) }.let { if (it > 0) (it + 999_999) / 1_000_000 else 175 }
+        when (Network.kind(ctx)) {
+            Network.Kind.None -> {
+                _screen.value = Screen.Download(
+                    "No internet connection. Connect to Wi-Fi (about $mb MB to download), then try again.", 0f, "Offline",
+                )
+                return
+            }
+            Network.Kind.Metered -> if (!mobileDataOk) {
+                _screen.value = Screen.Download(
+                    "You're on mobile data or a metered network. The download is about $mb MB, once. " +
+                        "Download now, or connect to Wi-Fi first?",
+                    0f, askMobileData = true,
+                )
+                return
+            }
+            Network.Kind.Unmetered -> Unit
+        }
+        _screen.value = Screen.Download("Downloading the music reader (once, about $mb MB)…", 0f)
         try {
             models.download { i, n, done, total ->
                 val f = if (total > 0) done.toFloat() / total else 0f
                 _screen.value = Screen.Download(
-                    "Downloading the music reader, file ${i + 1} of $n (${done / 1_000_000} MB)",
-                    (i + f) / n,
+                    "Downloading the music reader: ${done / 1_000_000} of ${total / 1_000_000} MB (file ${i + 1} of $n)",
+                    f,
                 )
             }
             _screen.value = Screen.Processing("Starting", 0f)
         } catch (e: Exception) {
+            if (downloadCancelled) return
             _screen.value = Screen.Download(
-                "The download didn't finish. Check the connection and try again.", 0f, e.message,
+                "The download didn't finish. Check the connection and try again; it picks up where it stopped.", 0f,
+                e.message ?: e.javaClass.simpleName,
             )
         }
     }

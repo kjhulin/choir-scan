@@ -81,9 +81,10 @@ if (-not $NoPull -and -not $SkipBuild) {
 $apkDir = Join-Path $repo 'app\build\outputs\apk\debug'
 if (-not $SkipBuild) {
     $started = Get-Date
-    # CI numbers builds with its run number. Local builds count commits plus 10000, so each
-    # newer commit installs as an update, also through App Tester (it refuses downgrades).
-    if (-not $env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER = [string](10000 + [int](git rev-list --count HEAD)) }
+    # CI numbers builds with its run number. Local builds count commits plus 20000 (the public repo restarted
+    # history, and builds from the old repo reached 10199). Each newer commit installs as an update, also
+    # through App Tester (it refuses downgrades).
+    if (-not $env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER = [string](20000 + [int](git rev-list --count HEAD)) }
     Write-Host "versionCode = $env:GITHUB_RUN_NUMBER"
     $tasks = @('assembleDebug')
     if ($Tests) { $tasks = @('testDebugUnitTest') + $tasks }

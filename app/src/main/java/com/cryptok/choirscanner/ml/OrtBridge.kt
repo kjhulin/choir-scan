@@ -19,6 +19,9 @@ object OrtBridge {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val sessions = ConcurrentHashMap<Int, OrtSession>()
     private val sessionByPath = ConcurrentHashMap<String, Int>()
+    private val pathOf = ConcurrentHashMap<Int, String>()
+    /** Jobs that may use the models right now (see [hold]); sessions are only unloaded at 0. */
+    private val users = AtomicInteger(0)
     private val tensors = ConcurrentHashMap<Int, OnnxTensor>()
     private val nextId = AtomicInteger(1)
 
@@ -26,22 +29,50 @@ object OrtBridge {
     fun open(path: String): Int {
         // homr creates a new session per image; reuse them, loading a model takes seconds.
         sessionByPath[path]?.let { return it }
-        val options = OrtSession.SessionOptions().apply {
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
-        }
-        val session = env.createSession(path, options)
         val id = nextId.getAndIncrement()
-        sessions[id] = session
+        sessions[id] = create(path)
+        pathOf[id] = path
         sessionByPath[path] = id
         return id
     }
 
+    private fun create(path: String): OrtSession {
+        val options = OrtSession.SessionOptions().apply {
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+        }
+        return env.createSession(path, options)
+    }
+
+    /** The session for [id], loaded again if [unloadIfIdle] freed it (ids stay valid). */
+    private fun session(id: Int): OrtSession = sessions[id] ?: synchronized(this) {
+        sessions[id] ?: create(pathOf.getValue(id)).also { sessions[id] = it }
+    }
+
+    /** A job that reads music starts; pair with [letGo]. */
     @JvmStatic
-    fun inputNames(sessionId: Int): Array<String> = sessions.getValue(sessionId).inputNames.toTypedArray()
+    fun hold() { users.incrementAndGet() }
 
     @JvmStatic
-    fun outputNames(sessionId: Int): Array<String> = sessions.getValue(sessionId).outputNames.toTypedArray()
+    fun letGo() { users.decrementAndGet() }
+
+    /**
+     * Frees the loaded models (several hundred MB of native memory) when no job uses them.
+     * The next read loads them again, which takes a few seconds. Returns true if freed.
+     */
+    @JvmStatic
+    fun unloadIfIdle(): Boolean = synchronized(this) {
+        if (users.get() > 0 || sessions.isEmpty()) return false
+        releaseAllTensors()
+        sessions.keys.toList().forEach { id -> sessions.remove(id)?.close() }
+        true
+    }
+
+    @JvmStatic
+    fun inputNames(sessionId: Int): Array<String> = session(sessionId).inputNames.toTypedArray()
+
+    @JvmStatic
+    fun outputNames(sessionId: Int): Array<String> = session(sessionId).outputNames.toTypedArray()
 
     @JvmStatic
     fun tensor(data: ByteArray, shape: LongArray, dtype: String): Int {
@@ -64,7 +95,7 @@ object OrtBridge {
 
     @JvmStatic
     fun run(sessionId: Int, names: Array<String>, handles: IntArray, outputNames: Array<String>): IntArray {
-        val session = sessions.getValue(sessionId)
+        val session = session(sessionId)
         val inputs = HashMap<String, OnnxTensor>(names.size)
         names.forEachIndexed { i, name -> inputs[name] = tensors.getValue(handles[i]) }
         // The Result is not closed on purpose: its tensors are handed out as handles

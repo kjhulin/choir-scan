@@ -14,6 +14,8 @@ sys.meta_path.insert(0, _Block())
 from choirscan import app  # noqa: E402
 models = json.loads(app.required_models_json())
 assert len(models) == 6 and all(m["url"].endswith(".zip") for m in models), models
+# Every model is in model_files.ZIPS, so the app checks its checksum and tries our mirror first
+assert all(len(m["sha256"]) == 64 and m["size"] > 0 and "kjhulin/choir-scan" in m["urls"][0] for m in models), models
 
 class _NoBridge:
     def __getattr__(self, name):

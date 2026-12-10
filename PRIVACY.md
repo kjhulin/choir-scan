@@ -64,4 +64,4 @@ will also be noted in the app's release notes.
 
 ## Contact
 
-Questions about this policy: cryptok@cryptok.space
+Questions about this policy: bouncebamboom@gmail.com
