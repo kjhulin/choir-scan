@@ -1,7 +1,5 @@
 package com.cryptok.choirscanner.ml
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -10,9 +8,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
-import java.net.InetSocketAddress
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.security.MessageDigest
+import kotlin.concurrent.thread
 import kotlin.random.Random
 
 class DownloaderTest {
@@ -20,45 +21,57 @@ class DownloaderTest {
     private val sha = MessageDigest.getInstance("SHA-256").digest(body).joinToString("") { "%02x".format(it) }
     private val dir: File = Files.createTempDirectory("dl").toFile()
     private val dest = File(dir, "model.zip")
-    private val requests = mutableListOf<String>()  // "path range"
+    private val requests = java.util.Collections.synchronizedList(mutableListOf<String>())  // "path range"
 
-    /** /good serves body with Range; /cut stops after half once; /norange ignores Range; /bad serves other bytes. */
-    private var cutOnce = true
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        createContext("/") { ex -> serve(ex) }
-        start()
+    /**
+     * A tiny HTTP/1.0 server on a plain socket (Android unit tests don't have jdk.httpserver).
+     * /good serves body with Range; /cut drops the connection half way once; /norange ignores
+     * Range; /bad serves other bytes; /missing is 404; /broken is 503.
+     */
+    @Volatile private var cutOnce = true
+    private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    private val serverThread = thread(isDaemon = true) {
+        while (!socket.isClosed) {
+            val client = try { socket.accept() } catch (e: java.io.IOException) { break }
+            client.use { serve(it) }
+        }
     }
-    private fun url(path: String) = "http://127.0.0.1:${server.address.port}$path"
+    private fun url(path: String) = "http://127.0.0.1:${socket.localPort}$path"
 
-    private fun serve(ex: HttpExchange) {
-        val path = ex.requestURI.path
-        val range = ex.requestHeaders.getFirst("Range")
-        synchronized(requests) { requests.add("$path ${range ?: "-"}") }
+    private fun serve(client: Socket) {
+        val input = client.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+        val path = input.readLine()?.split(" ")?.getOrNull(1) ?: return
+        var range: String? = null
+        while (true) {
+            val line = input.readLine() ?: break
+            if (line.isEmpty()) break
+            if (line.startsWith("Range:", ignoreCase = true)) range = line.substringAfter(":").trim()
+        }
+        requests.add("$path ${range ?: "-"}")
+        val out = client.getOutputStream()
+        fun head(code: Int, length: Int, extra: String = "") {
+            val reason = mapOf(200 to "OK", 206 to "Partial Content", 404 to "Not Found", 503 to "Unavailable")[code]
+            out.write("HTTP/1.0 $code $reason\r\nContent-Length: $length\r\n$extra\r\n".toByteArray(Charsets.ISO_8859_1))
+        }
         when (path) {
-            "/missing" -> { ex.sendResponseHeaders(404, -1); ex.close(); return }
-            "/broken" -> { ex.sendResponseHeaders(503, -1); ex.close(); return }
-            "/bad" -> { val b = body.copyOf().also { it[10] = (it[10] + 1).toByte() }; send(ex, 200, b); return }
+            "/missing" -> { head(404, 0); return }
+            "/broken" -> { head(503, 0); return }
+            "/bad" -> { val b = body.copyOf().also { it[10] = (it[10] + 1).toByte() }; head(200, b.size); out.write(b); return }
         }
         val from = if (range != null && path != "/norange") Regex("""bytes=(\d+)-""").find(range)!!.groupValues[1].toInt() else 0
         val bytes = body.copyOfRange(from, body.size)
-        if (from > 0) ex.responseHeaders.add("Content-Range", "bytes $from-${body.size - 1}/${body.size}")
+        val extra = if (from > 0) "Content-Range: bytes $from-${body.size - 1}/${body.size}\r\n" else ""
+        head(if (from > 0) 206 else 200, bytes.size, extra)
         if (path == "/cut" && cutOnce) {
             cutOnce = false
-            ex.sendResponseHeaders(if (from > 0) 206 else 200, bytes.size.toLong())
-            ex.responseBody.write(bytes, 0, bytes.size / 2)
-            ex.responseBody.flush()
-            ex.close()  // connection drops mid-file
-            return
+            out.write(bytes, 0, bytes.size / 2)  // then the connection drops mid-file
+        } else {
+            out.write(bytes)
         }
-        send(ex, if (from > 0) 206 else 200, bytes)
+        out.flush()
     }
 
-    private fun send(ex: HttpExchange, code: Int, bytes: ByteArray) {
-        ex.sendResponseHeaders(code, bytes.size.toLong())
-        ex.responseBody.use { it.write(bytes) }
-    }
-
-    @After fun stop() { server.stop(0); dir.deleteRecursively() }
+    @After fun stop() { socket.close(); serverThread.join(1_000); dir.deleteRecursively() }
 
     private val pauses = mutableListOf<Long>()
     private fun downloader() = Downloader(attempts = 3, sleep = { pauses.add(it) })
