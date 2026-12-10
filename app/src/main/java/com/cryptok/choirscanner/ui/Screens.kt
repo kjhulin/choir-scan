@@ -478,8 +478,14 @@ fun DownloadScreen(vm: AppViewModel, s: Screen.Download) {
         Column(mod.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Choir Scan reads music on your phone. It needs to download the music-reading models once. After that, it works offline.")
             Text(s.text, style = MaterialTheme.typography.bodyMedium)
-            if (s.error == null) {
+            if (s.askMobileData) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = vm::downloadOnMobileData) { Text("Download now") }
+                    OutlinedButton(onClick = vm::waitForWifi) { Text("Wait for Wi-Fi") }
+                }
+            } else if (s.error == null) {
                 LinearProgressIndicator(progress = { s.fraction }, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = vm::cancelDownload) { Text("Cancel") }
             } else {
                 Text(s.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

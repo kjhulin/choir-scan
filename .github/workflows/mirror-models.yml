@@ -1,0 +1,63 @@
+name: Mirror models
+
+# Copies homr's model zips listed in app/src/main/python/choirscan/model_files.py into a
+# release of this repository (tag models-1, the app's MIRROR_URL), checking each against its
+# SHA-256 first, and adds a SHA256SUMS file. Zips already in the release are left alone, so
+# re-running only adds new ones. Runs when model_files.py changes on main, or by hand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [app/src/main/python/choirscan/model_files.py]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror-models
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: models-1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the list
+        run: |
+          python3 - <<'EOF'
+          import runpy
+          m = runpy.run_path("app/src/main/python/choirscan/model_files.py")
+          assert m["MIRROR_URL"].endswith("/releases/download/${{ env.TAG }}/"), m["MIRROR_URL"]
+          with open("zips.txt", "w") as f:
+              for name, (sha, size) in m["ZIPS"].items():
+                  f.write(f"{name} {sha} {size} {m['HOMR_URL']}{name}\n")
+          EOF
+          cat zips.txt
+      - name: Make the release if needed
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            cat > notes.md <<'EOF'
+          Mirror of the homr model files the app downloads on first use, so a change to homr's own release can't break installs.
+
+          Each zip is a byte-for-byte copy from [liebharc/homr's onnx_checkpoints release](https://github.com/liebharc/homr/releases/tag/onnx_checkpoints), checked against the SHA-256 in `app/src/main/python/choirscan/model_files.py` (also in `SHA256SUMS` here). The app checks every download against the same checksums.
+
+          The model weights are by the homr project, licensed as described in homr's [LICENSE_FAQ.md](https://github.com/liebharc/homr/blob/main/LICENSE_FAQ.md).
+          EOF
+            gh release create "$TAG" --title "Music reader models (homr mirror)" --notes-file notes.md --latest=false
+          fi
+      - name: Copy missing zips
+        run: |
+          have=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          mkdir -p dl
+          while read -r name sha size url; do
+            if grep -qxF "$name" <<<"$have"; then echo "already there: $name"; continue; fi
+            curl -fsSL --retry 3 -o "dl/$name" "$url"
+            echo "$sha  dl/$name" | sha256sum -c -
+            test "$(stat -c %s "dl/$name")" = "$size"
+            gh release upload "$TAG" "dl/$name"
+          done < zips.txt
+          awk '{print $2 "  " $1}' zips.txt > SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber

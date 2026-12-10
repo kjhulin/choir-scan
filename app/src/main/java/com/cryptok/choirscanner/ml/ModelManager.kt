@@ -6,15 +6,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.zip.ZipInputStream
 
-/** Downloads homr's models once (about 160 MB) into the app's private storage. */
+/**
+ * Downloads homr's models once (about 150 MB) into the app's private storage: from our mirror
+ * release first, then homr's own (see choirscan/model_files.py), each zip checked against its
+ * SHA-256. A dropped connection resumes where it stopped, also after the app was closed.
+ */
 class ModelManager(private val context: Context) {
-    data class Model(val file: String, val url: String)
+    data class Model(val file: String, val urls: List<String>, val sha256: String, val size: Long)
 
     val modelsDir: File = File(context.filesDir, "models").apply { mkdirs() }
+
+    /** Unfinished zips; kept in files (not cache) so the system doesn't clear them mid-way. */
+    private val partialDir: File = File(modelsDir, "download")
+
+    private var running: Downloader? = null
 
     fun required(): List<Model> {
         val app = Python.getInstance().getModule("choirscan.app")
@@ -23,51 +30,48 @@ class ModelManager(private val context: Context) {
         val arr = JSONArray(json)
         return (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            Model(o.getString("file"), o.getString("url"))
+            val urls = o.optJSONArray("urls")?.let { a -> (0 until a.length()).map { i -> a.getString(i) } }
+                ?: listOf(o.getString("url"))
+            Model(o.getString("file"), urls, o.optString("sha256"), o.optLong("size"))
         }
     }
 
     fun missing(): List<Model> = required().filter { !File(modelsDir, it.file).exists() }
 
-    /** progress(fileIndex, fileCount, bytesDone, bytesTotal) */
+    /** Bytes still to download (0 if unknown), for the mobile-data question. */
+    fun missingBytes(todo: List<Model> = missing()): Long = todo.sumOf { m ->
+        val part = File(partialDir, zipName(m) + ".part")
+        (m.size - if (part.exists()) part.length() else 0L).coerceAtLeast(0)
+    }
+
+    /** Stops a download in progress; what arrived is kept and resumed next time. */
+    fun cancel() { running?.cancelled = true }
+
+    /** progress(fileIndex, fileCount, bytesDone, bytesTotal), bytes over all the files. */
     suspend fun download(progress: (Int, Int, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
         val todo = missing()
-        todo.forEachIndexed { index, model ->
-            val zip = File(context.cacheDir, model.file + ".zip")
-            val conn = (URL(model.url).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 30_000
-                readTimeout = 60_000
-            }
-            try {
-                if (conn.responseCode !in 200..299) error("Download failed (${conn.responseCode}) for ${model.url}")
-                val total = conn.contentLengthLong
-                conn.inputStream.use { input ->
-                    zip.outputStream().use { out ->
-                        val buf = ByteArray(1 shl 16)
-                        var done = 0L
-                        var last = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            if (done - last > 512 * 1024) {
-                                progress(index, todo.size, done, total)
-                                last = done
-                            }
-                        }
-                        progress(index, todo.size, done, total)
-                    }
+        val total = todo.sumOf { it.size }
+        var before = 0L
+        partialDir.mkdirs()
+        val downloader = Downloader().also { running = it }
+        try {
+            todo.forEachIndexed { index, model ->
+                val zip = File(partialDir, zipName(model))
+                downloader.fetch(model.urls, zip, model.sha256, model.size) { done, size ->
+                    if (total > 0) progress(index, todo.size, before + done, total)
+                    else progress(index, todo.size, done, size)
                 }
-            } finally {
-                conn.disconnect()
+                before += model.size
+                unzip(zip, modelsDir)
+                zip.delete()
+                if (!File(modelsDir, model.file).exists()) error("${model.file} was not in the download")
             }
-            unzip(zip, modelsDir)
-            zip.delete()
-            if (!File(modelsDir, model.file).exists()) error("${model.file} was not in the download")
+        } finally {
+            running = null
         }
     }
+
+    private fun zipName(m: Model) = m.urls.first().substringAfterLast('/')
 
     private fun unzip(zip: File, dest: File) {
         ZipInputStream(zip.inputStream().buffered()).use { zin ->
