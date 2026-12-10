@@ -8,6 +8,7 @@ from homr import constants, find_peaks
 from homr.bounding_boxes import (
     DebugDrawable,
     RotatedBoundingBox,
+    TouchFilter,
     create_rotated_bounding_box,
 )
 from homr.debug import Debug
@@ -44,9 +45,11 @@ class StaffLineSegment(DebugDrawable):
 
     def merge(self, other: "StaffLineSegment") -> "StaffLineSegment":
         staff_lines = self.staff_fragments.copy()
+        known = set(staff_lines)
         for fragment in other.staff_fragments:
-            if fragment not in staff_lines:
+            if fragment not in known:
                 staff_lines.append(fragment)
+                known.add(fragment)
         return StaffLineSegment(self.debug_id, staff_lines)
 
     def get_at(self, x: float) -> RotatedBoundingBox | None:
@@ -115,7 +118,6 @@ class StaffAnchor(DebugDrawable):
         self.max_y = max([line.max_y for line in staff_lines])
         self.min_y = min([line.min_y for line in staff_lines])
         max_number_of_ledger_lines = 5
-        self.y_range = range(int(min(y_positions)), int(max(y_positions)))
         self.zone = range(
             int(self.min_y - max_number_of_ledger_lines * self.average_unit_size),
             int(self.max_y + max_number_of_ledger_lines * self.average_unit_size),
@@ -169,7 +171,20 @@ class RawStaff(RotatedBoundingBox):
             line.draw_onto_image(img, color)
 
 
-def get_staff_for_anchor(anchor: StaffAnchor, staffs: list[RawStaff]) -> RawStaff | None:
+class _StaffDraft:
+    """The lines and anchors of a RawStaff, without the costly bounding box."""
+
+    def __init__(self, staff_id: int, lines: list[StaffLineSegment], anchors: list[StaffAnchor]):
+        self.staff_id = staff_id
+        self.lines = lines
+        self.anchors = anchors
+
+    def merge(self, other: "_StaffDraft") -> "_StaffDraft":
+        lines = [other.lines[i].merge(line) for i, line in enumerate(self.lines)]
+        return _StaffDraft(self.staff_id, lines, self.anchors + other.anchors)
+
+
+def get_staff_for_anchor(anchor: StaffAnchor, staffs: list[_StaffDraft]) -> _StaffDraft | None:
     for staff in staffs:
         for i, anchor_line in enumerate(anchor.staff_lines):
             line_requirement = set(anchor_line.staff_fragments)
@@ -185,7 +200,7 @@ def find_raw_staffs_by_connecting_line_fragments(
     First we build a list of all lines by combining fragments. Then we identify the lines
     which go through the anchors and build a staff from them.
     """
-    staffs: list[RawStaff] = []
+    staffs: list[_StaffDraft] = []
     staff_id = 0
     for anchor in anchors:
         existing_staff = get_staff_for_anchor(anchor, staffs)
@@ -207,11 +222,11 @@ def find_raw_staffs_by_connecting_line_fragments(
                 staff_lines.append(anchor_line)
         if existing_staff:
             staffs.remove(existing_staff)
-            staffs.append(existing_staff.merge(RawStaff(staff_id, staff_lines, [anchor])))
+            staffs.append(existing_staff.merge(_StaffDraft(staff_id, staff_lines, [anchor])))
         else:
-            staffs.append(RawStaff(staff_id, staff_lines, [anchor]))
+            staffs.append(_StaffDraft(staff_id, staff_lines, [anchor]))
         staff_id += 1
-    return staffs
+    return [RawStaff(staff.staff_id, staff.lines, staff.anchors) for staff in staffs]
 
 
 def remove_duplicate_staffs(staffs: list[RawStaff]) -> list[RawStaff]:
@@ -417,59 +432,6 @@ def begins_or_ends_on_one_staff_line(
     return False
 
 
-def _extrapolate_missing_staff_line(
-    connected_lines: list[StaffLineSegment],
-    symbol: RotatedBoundingBox,
-    estimated_unit_size: int,
-) -> list[StaffLineSegment] | None:
-    """
-    Segnet's line prediction can miss one of a staff's five lines outright, especially in
-    densely packed multi-staff systems - a real gap in the underlying detection, not a
-    logic bug. If that happens but the other four lines are still evenly spaced at the
-    estimated unit size, synthesize the missing line by extrapolation instead of discarding
-    the whole anchor attempt.
-
-    The anchor symbol (a bar line or clef stem) spans close to the full staff height by
-    construction, so comparing the found lines' own extent against the symbol's own
-    top/bottom tells us which end is short a line, rather than guessing. Returns None
-    (leaving the anchor attempt to fail as before) unless exactly one end shows a
-    unit-size-sized gap and the other end doesn't - anything less clear-cut (e.g. a real
-    3-line pattern, or noise) is left alone rather than guessed at.
-    """
-    if len(connected_lines) != constants.number_of_lines_on_a_staff - 1:
-        return None
-    ordered = sorted(connected_lines, key=lambda line: line.staff_fragments[0].center[1])
-    positions = [line.staff_fragments[0].center[1] for line in ordered]
-    gaps = [positions[i + 1] - positions[i] for i in range(len(positions) - 1)]
-    tolerance = 0.3 * estimated_unit_size
-    if any(abs(gap - estimated_unit_size) > tolerance for gap in gaps):
-        return None
-
-    symbol_top = symbol.center[1] - symbol.size[1] / 2
-    symbol_bottom = symbol.center[1] + symbol.size[1] / 2
-    gap_above = positions[0] - symbol_top
-    gap_below = symbol_bottom - positions[-1]
-    is_missing_above = abs(gap_above - estimated_unit_size) <= tolerance and gap_below <= tolerance
-    is_missing_below = abs(gap_below - estimated_unit_size) <= tolerance and gap_above <= tolerance
-    if is_missing_above == is_missing_below:
-        return None
-
-    reference = ordered[0] if is_missing_above else ordered[-1]
-    offset = -estimated_unit_size if is_missing_above else estimated_unit_size
-    synthesized_fragments = [
-        RotatedBoundingBox(
-            ((fragment.center[0], fragment.center[1] + offset), fragment.box[1], fragment.box[2]),
-            fragment.contours,
-            fragment.debug_id,
-        )
-        for fragment in reference.staff_fragments
-    ]
-    synthesized_line = StaffLineSegment(reference.debug_id, synthesized_fragments)
-    if is_missing_above:
-        return [synthesized_line, *ordered]
-    return [*ordered, synthesized_line]
-
-
 def find_staff_anchors(
     staff_lines: list[RotatedBoundingBox],
     anchor_symbols: list[RotatedBoundingBox],
@@ -481,6 +443,7 @@ def find_staff_anchors(
     (and never above or beyond them like notes can be).
     """
     result: list[StaffAnchor] = []
+    touch_filter = TouchFilter(staff_lines)
 
     for center_symbol in anchor_symbols:
         # As the symbol disconnects the staff lines it's the hardest to detect them at the center.
@@ -506,7 +469,9 @@ def find_staff_anchors(
             estimated_unit_size = round(symbol.size[1] / (constants.number_of_lines_on_a_staff - 1))
             thickened_bar_line = symbol.make_box_taller(estimated_unit_size)
             overlapping_staff_lines = [
-                line for line in staff_lines if line.is_intersecting(thickened_bar_line)
+                staff_lines[i]
+                for i in touch_filter.candidates(thickened_bar_line)
+                if staff_lines[i].is_intersecting(thickened_bar_line)
             ]
             connected_lines = connect_staff_lines(overlapping_staff_lines, estimated_unit_size)
             if len(connected_lines) > constants.number_of_lines_on_a_staff:
@@ -670,13 +635,36 @@ def _share_in_column(left: float, right: float, column: tuple[float, float]) -> 
     return inside / (right - left) if right > left else 0.0
 
 
+def _left_page(staffs: list[Staff]) -> list[Staff]:
+    """
+    The staffs of the left page, if the photo shows two pages side by side: two columns
+    of at least two staffs each, with an empty gutter between them and of similar width.
+    """
+    min_staffs_per_page = 2
+    unit = float(np.median([s.average_unit_size for s in staffs]))
+    for split in sorted({s.max_x for s in staffs}):
+        left = [s for s in staffs if s.max_x <= split]
+        right = [s for s in staffs if s.max_x > split]
+        if len(left) < min_staffs_per_page or len(right) < min_staffs_per_page:
+            continue
+        if min(s.min_x for s in right) - split < 2 * unit:
+            continue
+        left_width = np.median([s.max_x - s.min_x for s in left])
+        right_width = np.median([s.max_x - s.min_x for s in right])
+        if left_width >= right_width / 2:
+            return left
+    return staffs
+
+
 def filter_neighbor_page(staffs: list[Staff]) -> list[Staff]:
     """
-    Removes staffs of a partly visible neighbor page, e.g. in a photo of a book:
+    Removes staffs of a neighbor page, e.g. in a photo of a book. If two pages are
+    fully visible, only the left one is kept. Staffs of a partly visible page are
     much shorter than the staffs of the page and mostly beside them.
     """
     if len(staffs) == 0:
         return staffs
+    staffs = _left_page(staffs)
     column = _main_column([(s.min_x, s.max_x) for s in staffs])
     min_width = (column[1] - column[0]) / 2
     return [
@@ -786,10 +774,7 @@ def find_horizontal_lines(
     image: NDArray, unit_size: float, line_threshold: float = 0.0
 ) -> list[list[int]]:
     # Split into zones horizontally and detects staff lines separately.
-    count = np.zeros(len(image), dtype=np.uint16)
-    sub_ys, _sub_xs = np.where(image > 0)
-    for y in sub_ys:
-        count[y] += 1
+    count = np.count_nonzero(image > 0, axis=1).astype(np.uint16)
 
     count = np.insert(count, [0, len(count)], [0, 0])
     if np.std(count) == 0:
@@ -876,7 +861,11 @@ def find_staffs_without_clef(
     zones = [
         range(int(f * width), min(width, int(f * width) + slice_width)) for f in slices_across_page
     ]
-    boxes = _find_five_line_groups(image, zones, unit_size)
+    boxes = [
+        box
+        for box in _find_five_line_groups(image, zones, unit_size)
+        if not box.is_overlapping_with_any(raw_staffs)
+    ]
     anchors = filter_unusual_anchors(find_staff_anchors(staff_fragments, boxes, are_clefs=True))
     candidates = remove_duplicate_staffs(
         find_raw_staffs_by_connecting_line_fragments(anchors, staff_fragments)

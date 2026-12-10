@@ -221,26 +221,26 @@ assert numbering.number_bars(score_xml(4), rec, [five, {"text": "Allegro", "left
 print("PASS: bar numbers")
 
 # ---- Ties: the model marks the tie on one notehead of a chord; both voices hold
-from homr.music_xml_generator import tie_event  # noqa: E402
+from homr.music_xml import model as mm  # noqa: E402
+from homr.music_xml.passes import _tie_event  # noqa: E402
 
 
 def xnote(step, octave, slur=None, chord=False):
-    n = ET.fromstring(f"<note>{'<chord/>' if chord else ''}<pitch><step>{step}</step><octave>{octave}</octave></pitch>"
-                      f"<duration>1</duration><voice>1</voice><staff>1</staff></note>")
+    n = mm.Note(staff=1, voice=1, pitch=mm.Pitch(step, str(octave)), is_chord=chord, duration=1)
     if slur:
-        ET.SubElement(ET.SubElement(n, "notations"), "slur", type=slur)
+        n.slurs.append(mm.Slur(slur))
     return n
 
 
 before = [xnote("B", 4, "start"), xnote("G", 4, chord=True)]
 after = [xnote("B", 4, "stop"), xnote("G", 4, chord=True)]
-tie_event(before, after)
-assert [[t.get("type") for t in n.findall("tie")] for n in before + after] == [["start"], ["start"], ["stop"], ["stop"]]
+_tie_event(before, after)
+assert [n.ties for n in before + after] == [["start"], ["start"], ["stop"], ["stop"]]
 # Without a tie in the chord (a slur to another pitch), nothing is tied
 before = [xnote("B", 4, "start"), xnote("G", 4, chord=True)]
 after = [xnote("C", 5, "stop"), xnote("G", 4, chord=True)]
-tie_event(before, after)
-assert not any(n.findall("tie") for n in before + after)
+_tie_event(before, after)
+assert not any(n.ties for n in before + after)
 print("PASS: chord ties")
 
 # A sixteenth with its syllable, held over the beat into a note without one: "fright - ful__"

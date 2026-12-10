@@ -10,7 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.ZipInputStream
 
-/** Downloads homr's models once (about 160 MB) into the app's private storage. */
+/** Downloads homr's models once (about 175 MB) into the app's private storage. */
 class ModelManager(private val context: Context) {
     data class Model(val file: String, val url: String)
 
@@ -66,6 +66,15 @@ class ModelManager(private val context: Context) {
             unzip(zip, modelsDir)
             zip.delete()
             if (!File(modelsDir, model.file).exists()) error("${model.file} was not in the download")
+        }
+        removeOld()
+    }
+
+    /** Models of an older homr that the current one doesn't use (about 100 MB after an upgrade). */
+    private fun removeOld() {
+        val keep = required().map { it.file }.toSet()
+        modelsDir.listFiles()?.forEach { f ->
+            if (f.name.endsWith(".onnx") && f.name !in keep) f.delete()
         }
     }
 

@@ -741,7 +741,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun downloadModels() {
-        _screen.value = Screen.Download("Downloading the music reader (once, about 160 MB)…", 0f)
+        _screen.value = Screen.Download("Downloading the music reader (once, about 175 MB)…", 0f)
         try {
             models.download { i, n, done, total ->
                 val f = if (total > 0) done.toFloat() / total else 0f

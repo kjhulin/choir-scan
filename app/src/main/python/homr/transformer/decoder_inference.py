@@ -142,12 +142,12 @@ class ScoreDecoder:
                 position=position_token[0],
                 coordinates=attention,
             )
-            # Choir Scan: how sure the model was of this symbol (lowest top-choice probability of
+            # choirscan: how sure the model was of this symbol (lowest top-choice probability of
             # the rhythm, pitch and accidental branches), used to flag bars worth checking
             symbol.confidence = min(
                 _top_probability(rhythmsp), _top_probability(pitchsp), _top_probability(liftsp)
             )
-            # Choir Scan: homr's next best guesses for unsure notes, so the app can offer other
+            # choirscan: homr's next best guesses for unsure notes, so the app can offer other
             # readings of a bar to choose from (see choirscan/candidates.py)
             if symbol.confidence < ALTERNATIVES_BELOW and rhythm_token[0].startswith("note"):
                 symbol.alternatives = {

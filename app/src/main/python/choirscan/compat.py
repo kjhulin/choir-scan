@@ -18,7 +18,7 @@ for _n in ("Self", "override", "assert_never", "Never", "LiteralString", "NotReq
 
 # Optional upstream deps we don't use on device (PDFs are rendered by Android,
 # titles are not needed). Stub them so homr's modules import.
-for _name in ("pypdfium2", "rapidocr", "requests"):
+for _name in ("pypdfium2", "rapidocr", "rapidocr.utils", "rapidocr.utils.output", "requests"):
     try:
         __import__(_name)
     except ImportError:
@@ -31,7 +31,9 @@ for _name in ("pypdfium2", "rapidocr", "requests"):
                     def __init__(self, *a, **k):
                         raise RuntimeError(f"{modname}.{attr} is not available on device")
                 return _Unavailable
-        sys.modules[_name] = _Stub(_name)
+        _stub = _Stub(_name)
+        _stub.__path__ = []  # a package, so "from rapidocr.utils.output import ..." finds the stubs
+        sys.modules[_name] = _stub
 
 
 # OpenCV 4.5 (the build available for the phone) only accepts a plain tuple where a
