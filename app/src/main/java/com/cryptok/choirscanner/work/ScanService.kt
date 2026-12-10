@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -49,12 +50,27 @@ object BackgroundWork {
     @Volatile
     var appVisible = false
 
+    /**
+     * Android refused the foreground service for the current reading, so it only keeps going while
+     * Choir Scan stays open; the progress screen says so. Null while it's allowed (or nothing runs).
+     */
+    private val _refused = MutableStateFlow<String?>(null)
+    val refused: StateFlow<String?> = _refused
+
+    internal fun refuse(why: String) {
+        if (_progress.value != null) _refused.value = why
+    }
+
     /** Starts the foreground service. Call while the app is on screen (Android refuses it from the background). */
     fun start(ctx: Context, first: Progress) {
         _progress.value = first
+        _refused.value = null
         cancelDone(ctx)
         runCatching {
             ContextCompat.startForegroundService(ctx, Intent(ctx, ScanService::class.java))
+        }.onFailure { e ->
+            Log.w(TAG, "Couldn't start the reading service", e)
+            refuse("${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -71,6 +87,7 @@ object BackgroundWork {
         // The service sees this and stops itself; stopping it from here could land before its
         // startForeground, which Android punishes with a crash
         _progress.value = null
+        _refused.value = null
         if (title != null && !appVisible) postDone(ctx, title, text)
     }
 
@@ -78,6 +95,7 @@ object BackgroundWork {
         NotificationManagerCompat.from(ctx).cancel(DONE_ID)
     }
 
+    internal const val TAG = "ChoirScan"
     internal const val PROGRESS_ID = 41
     private const val DONE_ID = 42
     internal const val CHANNEL_PROGRESS = "reading"
@@ -140,16 +158,30 @@ class ScanService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         BackgroundWork.channels(this)
         val now = BackgroundWork.progress.value
-        // startForeground must be called after startForegroundService, even if the work already ended
-        val type = when {
-            Build.VERSION.SDK_INT >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-            Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            else -> 0
+        // startForeground must be called after startForegroundService, even if the work already ended.
+        // Android 15+ prefers mediaProcessing (reading a score is processing media), but each type has its
+        // own daily time budget and rules, and a phone has been seen refusing it every time: then try dataSync.
+        val types = when {
+            Build.VERSION.SDK_INT >= 35 -> listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            Build.VERSION.SDK_INT >= 29 -> listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else -> listOf(0)
         }
-        try {
-            ServiceCompat.startForeground(this, BackgroundWork.PROGRESS_ID, build(now ?: BackgroundWork.Progress("Reading the music", 0f)), type)
-        } catch (e: Exception) {
-            // Not allowed now (e.g. started from the background): the work still runs while the app lives
+        val notification = build(now ?: BackgroundWork.Progress("Reading the music", 0f))
+        val refusals = mutableListOf<String>()
+        val ok = types.any { type ->
+            try {
+                ServiceCompat.startForeground(this, BackgroundWork.PROGRESS_ID, notification, type)
+                if (refusals.isNotEmpty()) Log.i(BackgroundWork.TAG, "Reading service started as type $type after: $refusals")
+                true
+            } catch (e: Exception) {
+                Log.w(BackgroundWork.TAG, "Reading service refused as type $type", e)
+                refusals += "type $type: ${e.javaClass.simpleName}: ${e.message}"
+                false
+            }
+        }
+        if (!ok) {
+            // The work still runs while the app lives; the progress screen asks to keep it open
+            BackgroundWork.refuse(refusals.joinToString("; "))
             stopSelf()
             return START_NOT_STICKY
         }
