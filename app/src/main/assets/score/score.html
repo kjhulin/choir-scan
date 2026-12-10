@@ -111,6 +111,9 @@ const cs = (() => {
       // Text in Liberation Serif, embedded in the SVG: Verovio spaces lyrics by its font's widths, and phones
       // have no Times, so their wider stand-in serif made words run into each other
       fontTextLiberation: true,
+      // Room between sung words: at Verovio's default (1.2) words on close notes touched ("schläftdie",
+      // "Städt'und"); 3.5 leaves a clear space on the Bach chorales without spreading the music much
+      lyricWordSpace: 3.5,
       pageMarginLeft: 30, pageMarginRight: 30, pageMarginTop: 40, pageMarginBottom: 60,
       svgAdditionalAttribute: ["staff@n", "layer@n"],
     }, sp);
@@ -568,7 +571,13 @@ const cs = (() => {
     if (skipClick) { skipClick = false; return; }
     const p = local(e.clientX, e.clientY);
     const k = measureAt(p.x, p.y);
-    if (k >= 0) app.seek(barStarts[k]);
+    // Only a tap on the music moves playback: one on the empty page above, below or between the lines of
+    // music (the top of the screen) used to jump to the nearest bar
+    const r = rects[k];
+    const near = 24;
+    if (k >= 0 && r && p.y >= r.y - near && p.y <= r.y + r.h + near && p.x >= r.x - near && p.x <= r.x + r.w + near) {
+      app.seek(barStarts[k]);
+    }
   });
 
   let lastWidth = 0;

@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -76,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -271,7 +273,19 @@ private fun Player(
         )
     }
 
-    Column(modifier.fillMaxSize()) {
+    // The controls (and the Music layout or Voices panel under them) never take more than about half the
+    // screen; past that they scroll, so the music keeps its room and nothing is drawn over it
+    BoxWithConstraints(modifier.fillMaxSize()) {
+    val maxControls = maxHeight * 0.55f
+    val controlsScroll = rememberScrollState()
+    LaunchedEffect(showLayout, showMix) {
+        // A panel just opened at the bottom: bring it into view
+        if (showLayout || showMix) {
+            withFrameNanos { } // after the panel is laid out
+            controlsScroll.animateScrollTo(controlsScroll.maxValue)
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
         // ---- The music: clean engraved score (default) or the scan with the moving line
         val hasScan = data.image != null
         val full = !playing || drawerOpen
@@ -288,7 +302,9 @@ private fun Player(
             looping = true
             applyLoop()
         }
-        if (hasScan && full) {
+        // Stays put while playing: when it folded away the music jumped up under the finger, so a tap meant for
+        // the top of the screen landed on a bar and moved playback there
+        if (hasScan) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                 PlayerView.entries.forEachIndexed { i, v ->
                     SegmentedButton(
@@ -303,7 +319,7 @@ private fun Player(
         // to compare doesn't engrave it again.
         var cleanLoaded by remember { mutableStateOf(false) }
         SideEffect { if (clean) cleanLoaded = true }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             if (clean || cleanLoaded) {
                 ScoreView(
                     section.practiceXml, score, clean, mineIndex, musicLayout, shown, e.loop.takeIf { looping },
@@ -332,6 +348,7 @@ private fun Player(
 
         HorizontalDivider()
 
+        Column(Modifier.fillMaxWidth().heightIn(max = maxControls).verticalScroll(controlsScroll, flingBehavior = rememberQuickStopFling())) {
         // ---- Position and transport (folded to one row while playing, unless the drawer is open)
         Column(Modifier.padding(horizontal = 12.dp)) {
             if (full) Slider(
@@ -412,7 +429,7 @@ private fun Player(
         // ---- Voices and sound
         if (full && showMix) {
             Card(Modifier.fillMaxWidth().padding(8.dp)) {
-                Column(Modifier.padding(12.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Volume bars", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                         Switch(checked = volumeBars, onCheckedChange = { volumeBars = it; prefs.edit().putBoolean("mixer_bars", it).apply() })
@@ -464,6 +481,8 @@ private fun Player(
                 }
             }
         }
+        }
+    }
     }
 }
 
