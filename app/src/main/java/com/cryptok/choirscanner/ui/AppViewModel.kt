@@ -570,7 +570,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Joins [pieces] into crop.png and reads their words, page by page. */
     private suspend fun joinPieces() {
         val dir = workDir ?: return
-        _screen.value = Screen.Processing("Joining ${pieces.size} pages", 0.1f)
+        _screen.value = Screen.Processing(if (pieces.size == 1) "Preparing the page" else "Joining ${pieces.size} pages", 0.1f)
         val image = File(dir, "crop.png")
         val placed = recognizer.stitch(pieces.map { it.file }, image)
         placedPages = pieces.zip(placed) { p, at -> PagePiece(p.file, at) }

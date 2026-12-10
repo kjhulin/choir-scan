@@ -536,7 +536,14 @@ fun ProcessingScreen(vm: AppViewModel, s: Screen.Processing) {
             } else {
                 Preview(vm.cropped, Modifier.heightIn(max = 240.dp))
             }
-            Text(
+            val refused by com.cryptok.choirscanner.work.BackgroundWork.refused.collectAsState()
+            if (refused != null) {
+                Text(
+                    "Keep Choir Scan open until this finishes. Android didn't let it keep reading in the background this time.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else Text(
                 if (status.size > 1) {
                     "Each page takes a little while on the phone. Pages without music are skipped. " +
                         "You can leave the app or turn the screen off: it keeps going and a notification shows how far it's got."

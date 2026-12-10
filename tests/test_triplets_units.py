@@ -189,8 +189,24 @@ assert numbering.number_bars(score_xml(4), rec, []) == 1
 # "5" over the second line, whose first bar is bar 5 of the reading: bar 0 is printed 0
 five = {"text": "5", "left": 96, "top": 650, "right": 118, "bottom": 690}
 assert numbering.number_bars(score_xml(4), rec, [five]) == 0
-# Highlighted from the middle of a piece: "21" over the second line makes the first bar 16
-assert numbering.number_bars(score_xml(4), rec, [dict(five, text="21")]) == 16
+# Highlighted from the middle of a piece (no time signature printed there): "21" over the second
+# line makes the first bar 16
+def middle():
+    m = score_xml(4)
+    for t in m.iter("time"):
+        t.set("guessed", "yes")
+    return m
+
+
+assert numbering.number_bars(middle(), rec, [dict(five, text="21")]) == 16
+# ... but a reading that starts the piece starts at bar 1: "41" over its second line is a "4a" label
+# (the repeat of bar 4) misread, which showed Nun ruhen as bars 36-49
+assert numbering.number_bars(score_xml(4), rec, [dict(five, text="41")]) == 1
+# ... and a number giving a negative start ("8a" read as "8" past bar 10) is skipped for a later line's
+nine = {"text": "15", "left": 96, "top": 1150, "right": 118, "bottom": 1190}
+assert numbering.number_bars(middle(), rec, [dict(five, text="3"), nine]) == 5
+# A pickup that opens the piece is bar 0 even when a misread barline makes the printed numbers say 1
+assert numbering.number_bars(score_xml(1), rec, [dict(five, text="6")]) == 0
 # A number far from the start of a line (a page number, a fingering) is no bar number
 assert numbering.number_bars(score_xml(4), rec, [dict(five, left=1400, right=1430)]) == 1
 # A hymnal's song number beside its title, or above "Refrain", is no bar number

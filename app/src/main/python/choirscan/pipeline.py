@@ -7,6 +7,8 @@ lyrics found by OCR be attached to the right notes.
 
 from __future__ import annotations
 
+import contextlib
+
 import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -533,6 +535,26 @@ def _config() -> Any:
     )
 
 
+@contextlib.contextmanager
+def _staff_progress(progress: Any, stage: str, start: float, span: float) -> Any:
+    """Moves the progress bar from [start] across [span] while the staff finder works through a page
+    (about 48 s on a phone, which looked frozen when the bar sat still)."""
+    from choirscan import compat  # noqa: PLC0415
+
+    last = [-1.0]
+
+    def tick(f: float) -> None:
+        if f - last[0] >= 0.02:  # a step every 2% at most
+            last[0] = f
+            progress(stage, start + span * f)
+
+    compat.segnet_progress = tick if progress is not None else None
+    try:
+        yield
+    finally:
+        compat.segnet_progress = None
+
+
 def _detect(image_path: str, keep: set[str] | None = None) -> tuple[list[MultiStaff], Any, Any, Any] | None:
     """homr's staff detection for one image, cached for recognize(); None if it has no music.
 
@@ -592,11 +614,13 @@ def detect(
     out: list[list[StaffBox]] = []
     n = len(pages)
     for i, page in enumerate(pages):
+        stage = f"Finding staves on page {i + 1} of {n}" if n > 1 else "Finding staves"
         if progress is not None:
-            progress(f"Finding staves on page {i + 1} of {n}" if n > 1 else "Finding staves", 0.05 + 0.9 * i / n)
+            progress(stage, 0.05 + 0.9 * i / n)
         if view is not None:
             view(i, [], working=True)
-        found = _detect(page.path, keep)
+        with _staff_progress(progress, stage, 0.05 + 0.9 * i / n, 0.9 * 0.85 / n):
+            found = _detect(page.path, keep)
         if found is None:
             if view is not None:
                 view(i, [], skipped=True)
@@ -803,7 +827,8 @@ def recognize(
     read_pages: list[tuple[int, Page, list[MultiStaff], Any, range]] = []
     systems: list[list[StaffBox]] = []
     for i, page in enumerate(pages):
-        found = _detect(page.path, keep)
+        with _staff_progress(progress, "Finding staves", 0.05 + 0.1 * i / len(pages), 0.1 * 0.85 / len(pages)):
+            found = _detect(page.path, keep)
         if found is None:
             continue
         page_staffs, page_image, _debug, page_to_input = found

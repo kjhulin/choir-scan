@@ -204,6 +204,6 @@ private class ScoreCache(context: Context, private val xml: File) {
 
     private companion object {
         /** Bump when score.html or Verovio changes what gets saved. */
-        const val VERSION = "verovio-6.4.1/2"
+        const val VERSION = "verovio-6.4.1/3"
     }
 }

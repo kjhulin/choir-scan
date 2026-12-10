@@ -6,8 +6,9 @@
 - A hymnal's song number ("313" beside the title, with "Refrain" or a part name under it, or
   "242 SING OF MARY" with the title right after it) is no bar number: numbers on a line of words
   or with words between them and the staff are skipped.
-- A number over the first line can't be a bar number past 1 when that line starts the piece
-  (its time signature is printed there): that is a song or page number.
+- When the reading starts the piece (its time signature is printed there), its first bar is
+  bar 1, or bar 0 when it is a pickup, whatever is printed: a number that says otherwise is a song
+  or page number, or a label like "4a" (the second time through a repeated bar) misread as "41".
 - Otherwise a first bar shorter than the time signature is a pickup: bar 0, not bar 1.
 - Otherwise the first bar is bar 1.
 
@@ -141,20 +142,22 @@ def printed_offset(rec: Any, words: list[dict[str, Any]], opening: bool = False)
                 continue
             if _heading_number(w, words, left, width, top):
                 continue
-            if opening and s == 0 and int(text) > 1:
-                continue  # a song number over the opening line
-            found.add(int(text) - starts[s])
+            offset = int(text) - starts[s]
+            if offset < 0 or (opening and offset > 1):
+                continue  # not this line's bar number: a song number, or a "4a"/"8a" label read as "41"
+            found.add(offset)
         if len(found) == 1:
-            offset = found.pop()
-            return offset if offset >= 0 else None
+            return found.pop()
     return None
 
 
 def number_bars(score: ET.Element, rec: Any, words: list[dict[str, Any]]) -> int:
     """Numbers the bars of full.musicxml as printed; returns the number of the first bar."""
     pickup = is_pickup(score)
-    first = printed_offset(rec, words, starts_piece(score))
-    if first is None:
+    opening = starts_piece(score)
+    first = printed_offset(rec, words, opening)
+    if first is None or (opening and pickup):
+        # A pickup that opens the piece is always bar 0, so every score numbers it the same way
         first = 0 if pickup else 1
     for part in score.findall("part"):
         for k, m in enumerate(part.findall("measure")):
