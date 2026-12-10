@@ -52,7 +52,7 @@ class ModelManager(private val context: Context) {
         val todo = missing()
         val total = todo.sumOf { it.size }
         var before = 0L
-        partialDir.mkdirs()
+        partialDir.mkdirs()  // also recreates modelsDir if it was removed while the app ran
         val downloader = Downloader().also { running = it }
         try {
             todo.forEachIndexed { index, model ->
@@ -74,6 +74,7 @@ class ModelManager(private val context: Context) {
     private fun zipName(m: Model) = m.urls.first().substringAfterLast('/')
 
     private fun unzip(zip: File, dest: File) {
+        dest.mkdirs()
         ZipInputStream(zip.inputStream().buffered()).use { zin ->
             while (true) {
                 val entry = zin.nextEntry ?: break

@@ -40,7 +40,7 @@ import kotlin.math.roundToInt
  */
 object BackgroundWork {
     /** What the app is doing, for the notification; null when nothing runs. */
-    data class Progress(val text: String, val fraction: Float)
+    data class Progress(val text: String, val fraction: Float, val title: String = "Reading the music")
 
     private val _progress = MutableStateFlow<Progress?>(null)
     val progress: StateFlow<Progress?> = _progress
@@ -187,7 +187,7 @@ class ScanService : Service() {
     private fun build(p: BackgroundWork.Progress): Notification =
         NotificationCompat.Builder(this, BackgroundWork.CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle("Reading the music")
+            .setContentTitle(p.title)
             .setContentText(p.text)
             .setProgress(100, (p.fraction * 100).roundToInt().coerceIn(0, 100), p.fraction <= 0f)
             .setOngoing(true)

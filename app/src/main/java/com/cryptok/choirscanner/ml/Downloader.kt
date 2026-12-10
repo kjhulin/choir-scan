@@ -31,6 +31,7 @@ class Downloader(
     /** progress(bytesDone, bytesTotal), bytesTotal 0 when unknown. */
     fun fetch(urls: List<String>, dest: File, sha256: String, size: Long, progress: (Long, Long) -> Unit) {
         val part = File(dest.path + ".part")
+        dest.parentFile?.mkdirs()  // the folder may have been removed while the app ran
         var last: IOException? = null
         for (url in urls) {
             for (attempt in 1..attempts) {

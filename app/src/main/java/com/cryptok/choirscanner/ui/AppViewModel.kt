@@ -696,7 +696,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val page = if (pages > 1 && at != null) " (page ${pageNumber(at)}, ${at + 1} of $pages)" else ""
             BackgroundWork.Progress(s.stage + page, s.fraction)
         }
-        is Screen.Download -> if (s.error == null && !s.askMobileData) BackgroundWork.Progress(s.text, s.fraction) else null
+        is Screen.Download ->
+            if (s.error == null && !s.askMobileData) BackgroundWork.Progress(s.text, s.fraction, "Downloading the music reader") else null
         else -> null
     }
 
