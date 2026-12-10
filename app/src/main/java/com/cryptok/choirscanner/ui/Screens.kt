@@ -1,6 +1,8 @@
 package com.cryptok.choirscanner.ui
 
 import android.app.Activity
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.widget.Toast
@@ -92,6 +94,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.cryptok.choirscanner.data.Images
@@ -155,6 +159,11 @@ fun Preview(bitmap: Bitmap?, modifier: Modifier = Modifier) {
  * Usually whole pages, as many as the music runs to, read as one section; with [highlight], one
  * page at a time to highlight a section on.
  */
+/** Google Play services version the ML Kit document scanner needs (its docs: 23.4.x, 203400000). */
+private const val SCANNER_MIN_GMS = 203_400_000
+private const val SCANNER_UNAVAILABLE =
+    "The camera scanner needs a newer Google Play services. Update it, or take photos with your camera app and use Open photos."
+
 @Composable
 fun SourceButtons(vm: AppViewModel, highlight: Boolean) {
     val context = LocalContext.current
@@ -169,15 +178,30 @@ fun SourceButtons(vm: AppViewModel, highlight: Boolean) {
     val imagesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> vm.readPhotos(uris) }
 
     fun scan() {
+        val activity = context as Activity
+        // The scanner is a Google Play services module; older versions (e.g. on Android 7 phones
+        // that stopped updating) start nothing and report nothing, so check first
+        val gms = GoogleApiAvailability.getInstance()
+        val status = gms.isGooglePlayServicesAvailable(context, SCANNER_MIN_GMS)
+        if (status != ConnectionResult.SUCCESS) {
+            Toast.makeText(context, SCANNER_UNAVAILABLE, Toast.LENGTH_LONG).show()
+            if (gms.isUserResolvableError(status)) gms.getErrorDialog(activity, status, 0)?.show()
+            return
+        }
+        var answered = false
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!answered) Toast.makeText(context, SCANNER_UNAVAILABLE, Toast.LENGTH_LONG).show()
+        }, 10_000)
         val options = GmsDocumentScannerOptions.Builder()
             .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
             .setGalleryImportAllowed(true)
             .setPageLimit(if (highlight) 1 else MAX_WHOLE_PAGES)
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
             .build()
-        GmsDocumentScanning.getClient(options).getStartScanIntent(context as Activity)
-            .addOnSuccessListener { scanLauncher.launch(IntentSenderRequest.Builder(it).build()) }
+        GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
+            .addOnSuccessListener { answered = true; scanLauncher.launch(IntentSenderRequest.Builder(it).build()) }
             .addOnFailureListener {
+                answered = true
                 Toast.makeText(context, "The scanner isn't available: ${it.message}", Toast.LENGTH_LONG).show()
             }
     }

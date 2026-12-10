@@ -24,7 +24,9 @@ import com.cryptok.choirscanner.data.SongTitle
 import com.cryptok.choirscanner.data.StaffLayout
 import com.cryptok.choirscanner.data.StaffMap
 import com.cryptok.choirscanner.ml.LabelCheck
+import com.cryptok.choirscanner.ml.Memory
 import com.cryptok.choirscanner.ml.ModelManager
+import com.cryptok.choirscanner.ml.OrtBridge
 import com.cryptok.choirscanner.ml.Network
 import com.cryptok.choirscanner.ml.PagePiece
 import com.cryptok.choirscanner.ml.PageProgress
@@ -661,6 +663,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pending = block
         viewModelScope.launch {
             val watch = keepGoingInBackground()
+            OrtBridge.hold()
             try {
                 if (withContext(Dispatchers.Default) { models.missing() }.isNotEmpty()) {
                     downloadModels()
@@ -671,8 +674,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 fail(failure, e)
             } finally {
+                OrtBridge.letGo()
                 watch.cancel()
                 finishedInBackground()
+                // On phones with little memory, don't keep ~1 GB of models and buffers loaded
+                // while the user saves and practices; the next read loads them again
+                if (Memory.isLow(ctx)) withContext(Dispatchers.Default) { Memory.freeModels() }
             }
         }
     }
