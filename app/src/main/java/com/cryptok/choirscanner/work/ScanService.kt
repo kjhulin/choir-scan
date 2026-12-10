@@ -160,7 +160,7 @@ class ScanService : Service() {
         val now = BackgroundWork.progress.value
         // startForeground must be called after startForegroundService, even if the work already ended.
         // Android 15+ prefers mediaProcessing (reading a score is processing media), but each type has its
-        // own daily time budget and rules, and a phone has been seen refusing it every time: then try dataSync.
+        // own daily time budget and rules: if Android refuses it, try dataSync.
         val types = when {
             Build.VERSION.SDK_INT >= 35 -> listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             Build.VERSION.SDK_INT >= 29 -> listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -170,7 +170,10 @@ class ScanService : Service() {
         val refusals = mutableListOf<String>()
         val ok = types.any { type ->
             try {
-                ServiceCompat.startForeground(this, BackgroundWork.PROGRESS_ID, notification, type)
+                // Not ServiceCompat.startForeground: on Android 14+ it masks the type with the types Android 14
+                // knew, which turns mediaProcessing (added in 15) into "none", refused for apps targeting 14+
+                if (Build.VERSION.SDK_INT >= 29) startForeground(BackgroundWork.PROGRESS_ID, notification, type)
+                else startForeground(BackgroundWork.PROGRESS_ID, notification)
                 if (refusals.isNotEmpty()) Log.i(BackgroundWork.TAG, "Reading service started as type $type after: $refusals")
                 true
             } catch (e: Exception) {
