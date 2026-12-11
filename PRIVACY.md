@@ -31,7 +31,8 @@ everything it stored.
 ## Network connections
 
 **Model download.** The first time you read music, the app downloads its recognition models
-(about 160 MB) from the homr project's releases on GitHub (github.com). Like any web download,
+(about 150 MB) from GitHub (github.com): a copy kept in Choir Scan's own repository, or the homr
+project's releases if that copy can't be reached. On mobile data the app asks first. Like any web download,
 GitHub receives your device's IP address and standard request information. No information
 about you or your music is sent. GitHub's handling of that information is covered by the
 [GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
