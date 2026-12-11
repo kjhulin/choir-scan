@@ -15,11 +15,12 @@ android {
         applicationId = "com.cryptok.choirscanner"
         minSdk = 24
         targetSdk = 36
-        // Play releases pass -PversionCode (tools/release-bundle.ps1); CI sets the run
-        // number so each Firebase build installs as an update.
+        // Play release version: bump both for every Play upload (Android Studio builds use
+        // these). -PversionCode/-PversionName override them; CI sets the run number so each
+        // Firebase build installs as an update.
         versionCode = ((project.findProperty("versionCode") as String?)
-            ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = (project.findProperty("versionName") as String?) ?: "0.1.0"
+            ?: System.getenv("GITHUB_RUN_NUMBER") ?: "2").toInt()
+        versionName = (project.findProperty("versionName") as String?) ?: "0.1.1"
         ndk {
             // Phones are arm64; x86_64 is for the emulator.
             abiFilters += listOf("arm64-v8a", "x86_64")
