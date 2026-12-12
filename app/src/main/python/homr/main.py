@@ -14,6 +14,7 @@ import onnxruntime as ort
 from homr import color_adjust, download_utils
 from homr.autocrop import autocrop_with_offset
 from homr.bar_line_detection import (
+    add_bar_lines_to_staffs,
     detect_bar_lines,
     prepare_bar_line_image,
 )
@@ -23,13 +24,14 @@ from homr.bounding_boxes import (
     create_bounding_ellipses,
     create_rotated_bounding_boxes,
 )
-from homr.brace_dot_detection import (
-    find_braces_brackets_and_grand_staff_lines,
-    prepare_brace_dot_image,
-)
 from homr.debug import Debug
-from homr.model import InputPredictions, MultiStaff
-from homr.music_xml_generator import XmlGeneratorArguments, generate_xml
+from homr.model import InputPredictions, MultiStaff, Note, Staff
+from homr.music_xml_generator import (
+    TimeSignature,
+    XmlGeneratorArguments,
+    generate_xml,
+    last_time_signatures,
+)
 from homr.noise_filtering import filter_predictions
 from homr.note_detection import add_notes_to_staffs, combine_noteheads_with_stems
 from homr.onnx_providers import coreml_available, cuda_available, rocm_available
@@ -74,6 +76,10 @@ class PredictedSymbols:
 
 class InvalidProgramArgumentException(Exception):
     """Raise this exception for issues which the user can address."""
+
+
+class NoStaffDetectedError(Exception):
+    """The page has no staff."""
 
 
 class GpuSupport(Enum):
@@ -190,6 +196,7 @@ def process_image(
     image_path: str,
     config: ProcessingConfig,
     xml_generator_args: XmlGeneratorArguments,
+    inherited_times: list[TimeSignature | None] | None = None,
 ) -> str:
     eprint("Processing " + image_path)
     xml_file = replace_extension(image_path, ".musicxml")
@@ -238,7 +245,7 @@ def process_image(
         eprint("Found title:", title)
 
         eprint("Writing XML", result_staffs)
-        xml = generate_xml(xml_generator_args, result_staffs, title)
+        xml = generate_xml(xml_generator_args, result_staffs, title, inherited_times)
         ET.ElementTree(xml).write(xml_file, encoding="unicode", xml_declaration=True)
 
         eprint("Finished parsing " + str(len(result_staffs)) + " staves")
@@ -260,9 +267,18 @@ def process_image(
     return xml_file
 
 
-def detect_staffs_in_image(
-    image_path: str, config: ProcessingConfig
-) -> tuple[list[MultiStaff], NDArray, Debug, Future[str], int, PointMapping]:
+@dataclass
+class SingleStaffs:
+    """The staffs of a page before they are grouped into systems."""
+
+    predictions: InputPredictions
+    debug: Debug
+    to_input_image: PointMapping
+    staffs: list[Staff]
+    notes: list[Note]
+
+
+def detect_single_staffs(image_path: str, config: ProcessingConfig) -> SingleStaffs:
     predictions, debug, to_input_image = load_and_preprocess_predictions(
         image_path, config.enable_debug, config.enable_cache, config.segnet_use_gpu
     )
@@ -282,7 +298,7 @@ def detect_staffs_in_image(
     else:
         unit_size = estimate_unit_size_from_clefs(symbols.staff_fragments, symbols.clefs_keys)
         if unit_size is None:
-            raise Exception("No noteheads or clefs found")
+            raise NoStaffDetectedError("No noteheads or clefs found")
         average_note_head_height = unit_size
     eprint("Average note head height: " + str(average_note_head_height))
 
@@ -310,24 +326,45 @@ def detect_staffs_in_image(
         predictions.symbols,
     )
     if len(staffs) == 0:
-        raise Exception("No staffs found")
+        raise NoStaffDetectedError("No staffs found")
+
+    debug.write_bounding_boxes_alternating_colors("staffs", staffs)
+    add_bar_lines_to_staffs(staffs, bar_line_boxes)
+
+    notes = add_notes_to_staffs(
+        staffs, noteheads_with_stems, predictions.symbols, predictions.notehead
+    )
+    return SingleStaffs(predictions, debug, to_input_image, staffs, notes)
+
+
+def group_staffs(predictions: InputPredictions, staffs: list[Staff]) -> list[MultiStaff]:
+    from homr import staff_relations  # noqa: PLC0415
+
+    staffs = staff_relations.join_pieces_with_model(predictions, staffs)
+    pairs, crops = staff_relations.page_inputs(predictions, staffs)
+    probabilities = staff_relations.get_model().predict(crops)
+    for (i, j), p in zip(pairs, probabilities, strict=True):
+        scores = ", ".join(
+            f"{name} {p_class:.2f}"
+            for name, p_class in zip(staff_relations.CLASSES, p, strict=True)
+        )
+        best = staff_relations.CLASSES[int(p.argmax())]
+        eprint(f"Staffs {i} and {j} (from the top): {best} ({scores})")
+    return staff_relations.group_staffs(staffs, pairs, probabilities)
+
+
+def detect_staffs_in_image(
+    image_path: str, config: ProcessingConfig
+) -> tuple[list[MultiStaff], NDArray, Debug, Future[str], int, PointMapping]:
+    single = detect_single_staffs(image_path, config)
+    debug, staffs = single.debug, single.staffs
     if config.title_detection:
         title_future = detect_title(debug, staffs[0])
     else:
         title_future = Future()
         title_future.set_result("")
 
-    debug.write_bounding_boxes_alternating_colors("staffs", staffs)
-
-    brace_dot_img = prepare_brace_dot_image(predictions.symbols, predictions.staff)
-    debug.write_threshold_image("brace_dot", brace_dot_img)
-    brace_dot = create_rotated_bounding_boxes(brace_dot_img, skip_merging=True, max_size=(100, -1))
-
-    notes = add_notes_to_staffs(
-        staffs, noteheads_with_stems, predictions.symbols, predictions.notehead
-    )
-
-    multi_staffs = find_braces_brackets_and_grand_staff_lines(debug, staffs, brace_dot)
+    multi_staffs = group_staffs(single.predictions, staffs)
     eprint(
         "Found",
         len(multi_staffs),
@@ -335,9 +372,16 @@ def detect_staffs_in_image(
         [len(staff.staffs) for staff in multi_staffs],
     )
 
-    debug.write_all_bounding_boxes_alternating_colors("notes", multi_staffs, notes)
+    debug.write_all_bounding_boxes_alternating_colors("notes", multi_staffs, single.notes)
 
-    return multi_staffs, predictions.preprocessed, debug, title_future, len(staffs), to_input_image
+    return (
+        multi_staffs,
+        single.predictions.preprocessed,
+        debug,
+        title_future,
+        len(staffs),
+        single.to_input_image,
+    )
 
 
 def get_all_image_files_in_folder(folder: str) -> list[str]:
@@ -373,6 +417,13 @@ def download_weights(segnet_use_gpu: bool, transformer_use_gpu: bool, coreml_enc
         else:
             models.append(default_config.filepaths.encoder_path)
         models.append(default_config.filepaths.decoder_path)
+    from homr import staff_relations  # noqa: PLC0415
+
+    models.append(staff_relations.model_path)
+    models.append(staff_relations.horizontal_model_path)
+    from homr import number_recognition  # noqa: PLC0415
+
+    models.append(number_recognition.model_path)
     missing_models = [model for model in models if not os.path.exists(model)]
 
     if len(missing_models) == 0:
@@ -386,6 +437,7 @@ def download_weights(segnet_use_gpu: bool, transformer_use_gpu: bool, coreml_enc
             try:
                 zip_name = base_name + ".zip"
                 download_url = base_url + zip_name
+                os.makedirs(os.path.dirname(model), exist_ok=True)
                 downloaded_zip = os.path.join(os.path.dirname(model), zip_name)
                 download_utils.download_file(download_url, downloaded_zip)
 
@@ -404,22 +456,34 @@ def run_homr(
     """
     eprint("Merging", len(images), "files:", images)
     xml_paths = []
+    # Each page continues in the time signature the previous page ends in
+    times: list[TimeSignature | None] | None = None
     for image_file in images:
         eprint("=========================================")
         try:
-            xml_paths.append(process_image(image_file, config, xml_generator_args))
+            xml_path = process_image(image_file, config, xml_generator_args, times)
+            xml_paths.append(xml_path)
+            # homr wrote this file itself
+            times = last_time_signatures(ET.parse(xml_path).getroot())  # noqa: S314
             eprint("Finished", image_file)
         except Exception as e:
+            if isinstance(e, NoStaffDetectedError):
+                eprint(f"Skipping empty page ({image_file}): {e}")
+                continue
             eprint(f"An error occurred while processing {image_file}: {e}")
             raise
 
-    if len(xml_paths) == len(images) and len(xml_paths) > 1:
+    if not xml_paths:
+        raise NoStaffDetectedError("No staffs found on any page")
+    output_path = replace_extension(images[0], ".musicxml")
+    if len(xml_paths) == 1:
+        if xml_paths[0] != output_path:
+            os.replace(xml_paths[0], output_path)
+    else:
         m, _, _ = process_concat(xml_paths)
         for path in xml_paths:
             if os.path.exists(path):
                 os.remove(path)
-        filename = os.path.splitext(images[0])[0]
-        output_path = f"{filename}.musicxml"
         ET.ElementTree(m).write(output_path, encoding="UTF-8", xml_declaration=True)
 
         eprint(f"Saved the generated musicxml at {output_path}")
@@ -570,7 +634,7 @@ def main() -> None:
         # After collectiong all images we run homr on them
         try:
             run_homr(images_to_combine, config, xml_generator_args)
-        except InvalidProgramArgumentException as e:
+        except (InvalidProgramArgumentException, NoStaffDetectedError) as e:
             eprint(str(e))
             sys.exit(2)
         except Exception:

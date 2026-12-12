@@ -16,7 +16,8 @@ class Encoder:
         self.use_gpu = False
         if config.use_gpu_inference:
             try:
-                providers, device = gpu_providers({"cudnn_conv_algo_search": "DEFAULT"})
+                # EXHAUSTIVE: with DEFAULT cuDNN picks a slow fp16 convolution
+                providers, device = gpu_providers({"cudnn_conv_algo_search": "EXHAUSTIVE"})
                 self.encoder = ort.InferenceSession(
                     config.filepaths.encoder_path_fp16,
                     providers=providers,
@@ -67,9 +68,6 @@ class Encoder:
 
         self.io_binding = self.encoder.io_binding()
         self.device_id = 0
-
-        self.input_name = self.encoder.get_inputs()[0].name
-        self.output_name = self.encoder.get_outputs()[0].name
 
     def generate(self, x: NDArray) -> NDArray:
         if self.fp16:

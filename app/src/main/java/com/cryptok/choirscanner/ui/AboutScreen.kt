@@ -46,15 +46,16 @@ private data class Credit(
 
 private val credits = listOf(
     Credit(
-        "homr 0.7.1 (music recognition)",
-        "© Christian Liebhardt and contributors. Included unmodified; Android adaptations are in this app's own code.",
+        "Uses homr (https://github.com/liebharc/homr), licensed under AGPL-3.0",
+        "Music recognition. © Christian Liebhardt and contributors. homr main of December 2026, with small " +
+            "Choir Scan changes marked \"choirscan:\" in its source; Android adaptations are in this app's own code.",
         "AGPL-3.0", "https://github.com/liebharc/homr", "AGPL-3.0.txt",
     ),
     Credit(
         "homr recognition models (downloaded on first use)",
-        "Published by the homr project under the AGPL-3.0. Trained on DeepScoresV2 (CC BY 4.0, Tuggener et al.), " +
-            "OpenScore Lieder and String Quartets (CC0), GrandStaff, Camera-PrIMuS, PDMX (CC BY 4.0) and the MuseTrainer library.",
-        "AGPL-3.0", "https://github.com/liebharc/homr/blob/main/LICENSE_FAQ.md", "AGPL-3.0.txt",
+        "Published unchanged by the homr project under CC BY-SA 4.0. Trained on DeepScoresV2 (CC BY 4.0, Tuggener et al.), " +
+            "OpenScore Lieder and String Quartets (CC0), GrandStaff, PDMX (CC BY 4.0) and homr-photo-pages (CC BY-SA 4.0).",
+        "CC BY-SA 4.0", "https://github.com/liebharc/homr/blob/main/LICENSE_FAQ.md", null,
     ),
     Credit(
         "Verovio 6.4.1 (draws the clean score)",

@@ -85,11 +85,15 @@ def _is_tempo_number(w: dict[str, Any], words: list[dict[str, Any]]) -> bool:
     return False
 
 
-def _number_over(words: list[dict[str, Any]], top: float, x0: float, x1: float) -> int | None:
+def _number_over(words: list[dict[str, Any]], top: float, x0: float, x1: float,
+                 used: set[int] | None = None) -> int | None:
     """A number printed just above the staff whose top line is at `top`, between x0 and x1
-    (not the speed of a metronome mark printed there)."""
+    (not the speed of a metronome mark printed there). Words whose index is in `used`
+    (already given to a bar) are skipped; the one found is added."""
     best = None
-    for w in words:
+    for i, w in enumerate(words):
+        if used is not None and i in used:
+            continue
         text = str(w.get("text", "")).strip()
         if not _NUMBER.match(text):
             continue
@@ -102,8 +106,12 @@ def _number_over(words: list[dict[str, Any]], top: float, x0: float, x1: float) 
             continue
         n = int(text)
         if 2 <= n <= 200 and (best is None or float(w["bottom"]) > best[0]):
-            best = (float(w["bottom"]), n)
-    return None if best is None else best[1]
+            best = (float(w["bottom"]), n, i)
+    if best is None:
+        return None
+    if used is not None:
+        used.add(best[2])
+    return best[1]
 
 
 def _first_sounding(body: list[Any]) -> int:
@@ -124,6 +132,9 @@ def fix_counts(symbols: list[Any], top: float, left: float, right: float, words:
     bars = _bars(symbols)
     out: list[Any] = []
     changed = 0
+    # One printed number counts one multi-rest: homr's positions are rough, so the bar after a
+    # multi-rest (Pietà: a whole rest after the double bar) can reach under the same number
+    used: set[int] = set()
     for b, (start, end) in enumerate(bars):
         body = symbols[start:end]
         sounding = [s for s in body if s.rhythm.startswith(("note", "rest", "measureRest"))]
@@ -145,7 +156,12 @@ def fix_counts(symbols: list[Any], top: float, left: float, right: float, words:
             x1 = _x(symbols[end]) if end < len(symbols) and _x(symbols[end]) is not None else right
             if xs:
                 x0, x1 = min(x0, min(xs)), max(x1, max(xs))
-            count = _number_over(words, top, x0, x1)
+            count = _number_over(words, top, x0, x1, used)
+            if count is None and multi:
+                # homr read a multi-rest, so its number is printed nearby; homr's barline
+                # positions are rough, so look half a bar further each side
+                half = (x1 - x0) / 2
+                count = _number_over(words, top, x0 - half, x1 + half, used)
             if count is None and multi:
                 count = rest_bars(multi[0].rhythm)
         if count is None or count < 2:

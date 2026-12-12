@@ -29,11 +29,6 @@ class Segnet:
         self.use_gpu = False
         if use_gpu_inference and (cuda_available() or rocm_available()):
             try:
-                # I had this issue: https://github.com/microsoft/onnxruntime/issues/21684
-                # If torch is installed, this fixes
-                # "libcudnn.so.9: cannot open shared object file"
-                if cuda_available():
-                    ort.preload_dlls()
                 providers, _ = gpu_providers()
                 self.model = ort.InferenceSession(segnet_path_onnx_fp16, providers=providers)
                 self.fp16 = True
@@ -83,9 +78,6 @@ class Segnet:
 
         self.io_binding = self.model.io_binding()
         self.device_id = 0
-
-        self.input_name = self.model.get_inputs()[0].name  # size: [batch_size, 3, 320, 320]
-        self.output_name = self.model.get_outputs()[0].name
 
     def run(self, input_data: NDArray) -> NDArray:
         if self.fp16:

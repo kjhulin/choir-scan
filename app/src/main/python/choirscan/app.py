@@ -52,10 +52,6 @@ def _use_models_dir(models_dir: str) -> None:
     def moved(path: str) -> str:
         return os.path.join(models_dir, os.path.basename(path))
 
-    import homr.number_recognition as numbers  # noqa: PLC0415
-
-    numbers.model_path = moved(numbers.model_path)
-    numbers._reader = None
     for module in (seg_config, segnet):
         module.segnet_path_onnx = moved(seg_config.segnet_path_onnx)
         module.segnet_path_onnx_fp16 = moved(seg_config.segnet_path_onnx_fp16)
@@ -71,6 +67,17 @@ def _use_models_dir(models_dir: str) -> None:
         tr_config.FilePaths.__init__ = init  # type: ignore[method-assign]
         tr_config.FilePaths._choirscan_moved = True  # type: ignore[attr-defined]
     tr_config.default_config.filepaths = tr_config.FilePaths()
+
+    # Staff grouping and number reading; their loaders take the path as a default argument
+    from homr import number_recognition, staff_relations  # noqa: PLC0415
+
+    staff_relations.model_path = moved(staff_relations.model_path)
+    staff_relations.horizontal_model_path = moved(staff_relations.horizontal_model_path)
+    staff_relations.get_model.__defaults__ = (staff_relations.model_path,)
+    staff_relations.StaffRelationModel.__init__.__defaults__ = (staff_relations.model_path,)
+    number_recognition.model_path = moved(number_recognition.model_path)
+    number_recognition.NumberReader.__init__.__defaults__ = (number_recognition.model_path,)
+    number_recognition._reader = None  # loaded again from the moved path
 
 
 def required_models_json() -> str:

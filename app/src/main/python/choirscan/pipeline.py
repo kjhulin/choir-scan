@@ -26,16 +26,23 @@ from homr.system_repair import repair_systems  # noqa: E402
 from homr.transformer.configs import Config, default_config  # noqa: E402
 from homr.transformer.vocabulary import EncodedSymbol  # noqa: E402
 
-from choirscan import barlines, clefs, model_files, multirest, strays, triplets  # noqa: E402
+from choirscan import barlines, clefs, model_files, multirest, noteheads, strays, triplets  # noqa: E402
 
 Progress = Callable[[str, float], None]
 
+
 def required_models() -> list[dict[str, object]]:
     """The model files homr needs on the CPU, and where to download each one (model_files)."""
-    from homr import number_recognition  # noqa: PLC0415
+    from homr import number_recognition, staff_relations  # noqa: PLC0415
 
-    paths = [segnet_path_onnx, default_config.filepaths.encoder_path, default_config.filepaths.decoder_path,
-             number_recognition.model_path]
+    paths = [
+        segnet_path_onnx,
+        default_config.filepaths.encoder_path,
+        default_config.filepaths.decoder_path,
+        staff_relations.model_path,  # groups staves into systems
+        staff_relations.horizontal_model_path,  # joins broken pieces of a staff
+        number_recognition.model_path,  # time signature numbers, multi-rest counts
+    ]
     return [model_files.source(os.path.basename(p)) for p in paths]
 
 
@@ -323,7 +330,7 @@ def _extend_staves(multi_staffs: list[MultiStaff], image: Any) -> list[MultiStaf
         if len(kept) == len(m.staffs) and all(x is y for x, y in zip(kept, m.staffs)):
             out.append(m)
         else:
-            out.append(MultiStaff(kept, m.connections))
+            out.append(MultiStaff(kept, m.connections, getattr(m, "certain", False)))
     return out
 
 
@@ -370,8 +377,17 @@ def _join_by_system_line(multi_staffs: list[MultiStaff], image: Any) -> list[Mul
     # barlines of two systems one above the other can line up by chance)
     joined_gaps = sorted(g for g, ok in zip(gaps, linked) if ok)
     near = joined_gaps[len(joined_gaps) // 2] * 1.15 if joined_gaps else float("inf")
+    # homr's staff relation model (homr main) is sure these staves are one system: the system
+    # line of a photo can be too faint to find (Deck the Hall: the last SATB pair). Barlines
+    # that clearly don't line up still win (Shepherd's Carol: a solo pair above the choir)
+    certain = {
+        (id(a), id(b))
+        for m in multi_staffs
+        if getattr(m, "certain", False)
+        for a, b in zip(m.staffs, m.staffs[1:])
+    }
     same = [
-        ok or (_aligned(bars[i], bars[i + 1]) and gaps[i] <= near)
+        ok or (_aligned(bars[i], bars[i + 1]) and gaps[i] <= near) or ((id(flat[i]), id(flat[i + 1])) in certain and not _apart(bars[i], bars[i + 1]))
         for i, ok in enumerate(linked)
     ]
     if not any(same):
@@ -379,7 +395,7 @@ def _join_by_system_line(multi_staffs: list[MultiStaff], image: Any) -> list[Mul
             return multi_staffs
         # Barlines that clearly don't line up (several on each staff) mean separate systems:
         # a melody page (a hymnal's tunes, chants), where every staff is a system of its own
-        if any(len(a) >= 2 and len(b) >= 2 and not _aligned(a, b) for a, b in zip(bars, bars[1:])):
+        if any(_apart(a, b) for a, b in zip(bars, bars[1:])):
             return [MultiStaff([st], []) for st in flat]
         return _group_by_gaps(multi_staffs)
     systems: list[list[Any]] = [[flat[0]]]
@@ -392,6 +408,11 @@ def _join_by_system_line(multi_staffs: list[MultiStaff], image: Any) -> list[Mul
     if [[id(s) for s in g] for g in systems] == [[id(s) for s in g] for g in homr]:
         return multi_staffs
     return [MultiStaff(st, []) for st in systems]
+
+
+def _apart(a: Any, b: Any) -> bool:
+    """Two staves' barlines clearly don't line up (several on each): separate systems."""
+    return len(a) >= 2 and len(b) >= 2 and not _aligned(a, b)
 
 
 def _halves_if_split(staff: Any, flat: list[Any]) -> list[Any]:
@@ -431,17 +452,15 @@ def _group_by_gaps(multi_staffs: list[MultiStaff]) -> list[MultiStaff]:
 
 def _bars_and_onsets(symbols: list[Any]) -> list[tuple[Any, int, int, Fraction]]:
     """(symbol, system, measure, onset) for every note symbol, mirroring how homr writes the XML:
-    the same chord groups and the same clock (homr.music_xml_generator.GroupClock), so the notes
-    of a chord share one onset and each voice slot waits for its previous note."""
-    from homr import music_xml_generator as mxg  # noqa: PLC0415
+    the same chord groups with the same start times (homr.music_xml.tokens.group_into_chords),
+    so the notes of a chord share one onset and each voice slot waits for its previous note."""
+    from homr.music_xml.tokens import group_into_chords  # noqa: PLC0415
 
-    groups = mxg.split_mixed_chords(mxg.add_tuplet_start_stop(mxg.group_into_chords(symbols)))
     result = []
     system = 0
     measure = 0
     has_content = False
-    clock = mxg.GroupClock()
-    for g in groups:
+    for g in group_into_chords(symbols):
         s = g.symbols[0]
         r = s.rhythm
         if r == "newline":
@@ -451,28 +470,20 @@ def _bars_and_onsets(symbols: list[Any]) -> list[tuple[Any, int, int, Fraction]]
             if has_content:
                 measure += 1
                 has_content = False
-                clock = mxg.GroupClock()
             continue
         if "barline" in r or "repeat" in r:
             if has_content:
                 measure += 1
                 has_content = False
-                clock = mxg.GroupClock()
             continue
         if r.startswith(("note", "rest")):
             has_content = True
             if len(g.symbols) == 1 and multirest.rest_bars(r) > 1:
                 measure += multirest.rest_bars(r) - 1
                 continue
-            try:
-                clock.wait_for_voices(g)
-                t = clock.time
-                for x in g.symbols:
-                    if x.rhythm.startswith("note"):
-                        result.append((x, system, measure, t))
-                clock.advance(g)
-            except Exception:  # noqa: BLE001
-                continue
+            for x in g.symbols:
+                if x.rhythm.startswith("note"):
+                    result.append((x, system, measure, g.start))
         elif r.startswith(("measureRest", "multirest")):
             has_content = True
     return result
@@ -480,17 +491,23 @@ def _bars_and_onsets(symbols: list[Any]) -> list[tuple[Any, int, int, Fraction]]
 
 def _generate_xml(voices: list[list[Any]]) -> ET.Element:
     """homr's MusicXML, with each note keeping homr's voice slot (upper, upper2, lower, lower2)
-    in a "homr-position" attribute (and how sure homr was of it in "homr-conf"). homr drops it at the end; we need it because homr's
-    timeline can go wrong when a staff has two voices (stems up and stems down), and the
-    slot says which notes belong together (see rhythm.repack). app._write removes it."""
-    from homr import music_xml_generator as mxg  # noqa: PLC0415
+    in a "homr-position" attribute (and how sure homr was of it in "homr-conf"). homr doesn't
+    write them; we need them because homr's timeline can go wrong when a staff has two voices
+    (stems up and stems down), and the slot says which notes belong together (see
+    rhythm.repack). app._write removes them."""
+    from homr.music_xml import writer  # noqa: PLC0415
 
-    drop = mxg._remove_position_attributes
-    mxg._remove_position_attributes = lambda part: None
+    writer.KEEP_MODEL_ATTRIBUTES = True
     try:
-        return generate_xml(XmlGeneratorArguments(False, None, None), voices, "")
+        root = generate_xml(XmlGeneratorArguments(False, None, None), voices, "")
     finally:
-        mxg._remove_position_attributes = drop
+        writer.KEEP_MODEL_ATTRIBUTES = False
+    # homr notes each note's image position in a comment; positions.json has them already,
+    # and our code walks the children of notes expecting elements only
+    for parent in root.iter():
+        for child in [c for c in parent if c.tag is ET.Comment]:
+            parent.remove(child)
+    return root
 
 
 _detected: dict[str, tuple[float, Any]] = {}  # image path -> (mtime, detection or None), reused by recognize
@@ -887,6 +904,14 @@ def recognize(
                     view(page_index, on_page, active=[local, k])
                 symbols = staff_parsing.parse_staff_image(
                     debug, done, staff, image, regions, transformer_config, to_input
+                )
+                # Each note onto its notehead (the model's attention only points near it)
+                (x0, _), (x1, _) = to_input((0.0, 0.0)), to_input((1.0, 0.0))
+                noteheads.snap(
+                    symbols,
+                    [(*to_input(note.center), note.position) for note in staff.get_notes()],
+                    float(staff.average_unit_size) * abs(x1 - x0),
+                    staff.is_grandstaff,
                 )
                 done += 1
                 box.slot = slots.index(key)
