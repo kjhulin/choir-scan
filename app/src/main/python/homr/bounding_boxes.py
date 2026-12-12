@@ -308,18 +308,6 @@ class RotatedBoundingBox(AngledBoundingBox):
 
         return abs(left_y - right_y) <= tolerance
 
-    def to_bounding_box(self) -> BoundingBox:
-        return BoundingBox(
-            (
-                int(self.top_left[0]),
-                int(self.top_left[1]),
-                int(self.bottom_right[0]),
-                int(self.bottom_right[1]),
-            ),
-            self.contours,
-            self.debug_id,
-        )
-
 
 class BoundingEllipse(AngledBoundingBox):
     def __init__(self, box: cvt.RotatedRect, contours: cvt.MatLike, debug_id: int = 0):
@@ -498,7 +486,6 @@ class UnionFind:
 
 class TouchFilter:
     """
-    choirscan: backported from homr main (speed only, same results).
     Vectorized _can_shapes_possibly_touch: the indices of the boxes which might touch
     a box. The exact overlap check must follow.
     """
@@ -514,7 +501,7 @@ class TouchFilter:
         return np.flatnonzero(distances <= limit) + start
 
 
-def merge_overlaying_bounding_boxes(  # choirscan: homr main's faster version
+def merge_overlaying_bounding_boxes(
     boxes: Sequence[AngledBoundingBox],
 ) -> list[list[AngledBoundingBox]]:
     n = len(boxes)

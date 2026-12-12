@@ -94,7 +94,9 @@ check("a count over the bar itself still counts", [s.rhythm for s in fixed][2], 
 # 4. A staff not printed in a system keeps step with a multi-rest
 shown = start() + [sym("rest_6m", x=480), sym("barline"), sym("note_1", "C5"), sym("barline")]
 rests = multirest.rests_like(shown, False)
-check("hidden staff gets the multi-rest", [s.rhythm for s in rests], ["rest_6m", "barline", "measureRest", "barline"])
+# homr gives the hidden staff the shown staff's key and time signature first
+check("hidden staff gets the multi-rest", [s.rhythm for s in rests],
+      ["keySignature_-3", "timeSignature/4", "rest_6m", "barline", "measureRest", "barline"])
 
 
 # 5. A bar split over a line break: 3 beats end line 1, 1 beat starts line 2, in two parts

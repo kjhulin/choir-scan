@@ -1,7 +1,4 @@
 """
-(choirscan: copied from homr main, liebharc/homr homr/number_recognition.py, late 2026; homr 0.7.1
-has no number reading. Its model numbers_v1.onnx comes from homr's onnx_checkpoints release.)
-
 Reads the numbers of time signatures and of multi-measure rests. The transformer reads
 only the beat type of a time signature and can't count the measures of a multi-measure
 rest. A small CNN reads a crop of the staff around the symbol: the numerator and the
@@ -39,6 +36,10 @@ DENOMINATORS = [0, 1, 2, 4, 8, 16, 32]  # 0: no time signature
 READ_DENOMINATORS = (2, 4, 8, 16)
 # Probability above which a reading is used
 min_probability = 0.6
+# choirscan: multi-rest counts per staff are off. In a choir + piano system one part's
+# whole-bar rest became a 7-bar multi-rest while the other parts played (Shepherd's Carol);
+# choirscan.multirest.fix_counts counts them across the whole system instead.
+READ_MULTIRESTS = False
 
 script_location = os.path.dirname(os.path.realpath(__file__))
 model_name = "numbers_v1.onnx"
@@ -165,7 +166,7 @@ def _get_reader() -> NumberReader | None:
         if not os.path.exists(model_path):
             eprint("Number model is missing, can't read numbers", model_path)
             return None
-        _reader = NumberReader(model_path)
+        _reader = NumberReader()
     return _reader
 
 
@@ -318,9 +319,6 @@ def _starts_with_barline(symbols: list[EncodedSymbol]) -> bool:
     return False
 
 
-READ_MULTIRESTS = False
-
-
 def read_numbers(gray: NDArray, symbols: list[EncodedSymbol], staff: Staff) -> list[EncodedSymbol]:
     """
     Adds the numerator to time signatures, e.g. timeSignature/4 becomes timeSignature3/4,
@@ -358,10 +356,6 @@ def read_numbers(gray: NDArray, symbols: list[EncodedSymbol], staff: Staff) -> l
         else:
             eprint("Time signature not read", reading, "beat type", denominator)
 
-    # choirscan: multi-measure rest counts are left to choirscan.multirest, which checks
-    # them against the other staves of the system. Read per staff here, a whole-bar rest in
-    # one part of a choir/piano system became a multirest while the other parts played on
-    # (Shepherd's Carol got 7 extra bars).
     if staff.is_grandstaff or not READ_MULTIRESTS:
         return symbols
     measures = _measures(symbols)

@@ -114,11 +114,11 @@ def _calculate_region(staff: Staff, regions: StaffRegions) -> NDArray:
     x_max = staff.max_x + 2 * staff.average_unit_size
     y_min = max(
         staff.min_y - 4 * staff.average_unit_size,
-        regions.get_start_of_closest_staff_above(staff.min_y),
+        regions.get_start_of_closest_staff_above(staff),
     )
     y_max = min(
         staff.max_y + 4 * staff.average_unit_size,
-        regions.get_start_of_closest_staff_below(staff.max_y),
+        regions.get_start_of_closest_staff_below(staff),
     )
     return np.array([int(x_min), int(y_min), int(x_max), int(y_max)])
 
@@ -153,7 +153,6 @@ def prepare_staff_image(
     staff_image = dewarp.dewarp(staff_image)
     staff_image, top_left = crop_image_and_return_new_top(staff_image, *region_step2)
     undo_crop2 = undo_crop(*top_left)
-    scaling_factor = 1
 
     eprint("Dewarping staff", index, "done")
 
@@ -170,8 +169,6 @@ def prepare_staff_image(
         undo_crop1,
         undo_scaling,
     )
-    # choirscan: the staff in the coordinates of the staff image, as in homr main (the
-    # number reader crops the staff image around its lines)
     scale_x = canvas_content_shape[1] / before_canvas_shape[1]
     scale_y = canvas_content_shape[0] / before_canvas_shape[0]
 
@@ -245,8 +242,6 @@ def parse_staff_image(
     )
     eprint("Running TrOmr inference on staff image", index)
     result = parse_staff_tromr(staff_image=staff_image, staff=transformed_staff, config=config)
-    # The top number of time signatures and the counts of multi-measure rests (a small
-    # second model; the transformer reads only the bottom number)
     result = read_numbers(staff_image, result, transformed_staff)
     for symbol in result:
         center = _get_symbol_center(symbol)
@@ -307,13 +302,37 @@ def _assign_parts(staffs: list[MultiStaff]) -> list[tuple[int, ...]] | None:
     return result
 
 
-def _measure_rests_like(symbols: list[EncodedSymbol], is_grandstaff: bool) -> list[EncodedSymbol]:
+def _leading_signs(symbols: list[EncodedSymbol], prefixes: tuple[str, ...]) -> list[EncodedSymbol]:
+    """
+    The clefs, keys or time signatures (by prefix) before the first note or rest,
+    with the chord tokens which join them.
+    """
+    result: list[EncodedSymbol] = []
+    for symbol in symbols:
+        if symbol.rhythm.startswith(("note", "rest", "measureRest")) or "barline" in symbol.rhythm:
+            break
+        if symbol.rhythm.startswith(prefixes):
+            if result and result[-1].rhythm.startswith(prefixes):
+                if any(r.rhythm.startswith("clef") for r in (result[-1], symbol)):
+                    result.append(EncodedSymbol("chord"))
+            result.append(symbol)
+    return result
+
+
+def _measure_rests_like(
+    symbols: list[EncodedSymbol], is_grandstaff: bool, clefs: list[EncodedSymbol] | None = None
+) -> list[EncodedSymbol]:
     """
     Rests for a staff which is hidden in a system: one per measure of the symbols
-    another staff of the system has, with the same barlines.
+    another staff of the system has, with the same barlines. It starts with the clefs
+    of the hidden staff, if known, and the key and time signature of the shown staff,
+    so the hidden part has them from its first measure on.
     """
     positions = ["upper", "lower"] if is_grandstaff else ["upper"]
-    result: list[EncodedSymbol] = []
+    result: list[EncodedSymbol] = list(clefs or [])
+    result.extend(
+        s for s in _leading_signs(symbols, ("keySignature", "timeSignature")) if s.rhythm != "chord"
+    )
     in_measure = False
     for symbol in symbols:
         if symbol.rhythm.startswith(("note", "rest")) and not in_measure:
@@ -390,7 +409,15 @@ def parse_staffs(
             symbols = results.get((staff_index, voice))
             shown = [results[(staff_index, v)] for v in slots if (staff_index, v) in results]
             if voice not in slots and len(shown) > 0:
-                symbols = _measure_rests_like(shown[0], layout[voice])
+                clefs = next(
+                    (
+                        _leading_signs(results[key], ("clef",))
+                        for key in sorted(results)
+                        if key[1] == voice
+                    ),
+                    None,
+                )
+                symbols = _measure_rests_like(shown[0], layout[voice], clefs)
             if symbols is None:
                 continue
             result_for_voice.extend(symbols)

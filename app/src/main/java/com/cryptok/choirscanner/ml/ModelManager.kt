@@ -9,7 +9,7 @@ import java.io.File
 import java.util.zip.ZipInputStream
 
 /**
- * Downloads homr's models once (about 150 MB) into the app's private storage: from our mirror
+ * Downloads homr's models once (about 175 MB) into the app's private storage: from our mirror
  * release first, then homr's own (see choirscan/model_files.py), each zip checked against its
  * SHA-256. A dropped connection resumes where it stopped, also after the app was closed.
  */
@@ -68,6 +68,15 @@ class ModelManager(private val context: Context) {
             }
         } finally {
             running = null
+        }
+        removeOld()
+    }
+
+    /** Models of an older homr that the current one doesn't use (about 100 MB after an upgrade). */
+    private fun removeOld() {
+        val keep = required().map { it.file }.toSet()
+        modelsDir.listFiles()?.forEach { f ->
+            if (f.name.endsWith(".onnx") && f.name !in keep) f.delete()
         }
     }
 

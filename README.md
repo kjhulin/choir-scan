@@ -7,7 +7,7 @@ The sing-along player (moving highlight, lyrics on screen, your part emphasised,
 builds on this; it plays instruments only and never sings the words.
 
 Everything runs on the phone. The only network use is a one-time download of the
-music-reading models (about 160 MB) from homr's GitHub releases.
+music-reading models (about 175 MB) from homr's GitHub releases.
 
 ## How it works
 
@@ -16,7 +16,7 @@ music-reading models (about 160 MB) from homr's GitHub releases.
 | Capture | ML Kit document scanner (finds the page edges and flattens the photo), or a PDF page rendered with `PdfRenderer`, or an image |
 | Highlight | Crop box on the page (`ui/CropScreen.kt`) |
 | Layout | The user picks once how voices sit on staves, e.g. SATB on 4 staves or SA/TB on 2 (`data/Layouts.kt`) |
-| Notes | [homr](https://github.com/liebharc/homr) v0.7.1, its Python code run by [Chaquopy](https://chaquo.com/chaquopy/), its ONNX models by ONNX Runtime for Android (`ml/OrtBridge.kt` + `python/choirscan/ort_bridge.py`) |
+| Notes | [homr](https://github.com/liebharc/homr) (main, Dec 2026), its Python code run by [Chaquopy](https://chaquo.com/chaquopy/), its ONNX models by ONNX Runtime for Android (`ml/OrtBridge.kt` + `python/choirscan/ort_bridge.py`) |
 | Voices | homr's staves split into one part per singer following the layout (`python/choirscan/voices.py`) |
 | Lyrics | ML Kit text recognition; words matched to beats by position (`python/choirscan/lyrics.py`) |
 | Output | `filesDir/sections/<id>/practice.musicxml` (chosen bars) and `full.musicxml` (all bars read) |

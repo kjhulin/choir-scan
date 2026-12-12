@@ -786,7 +786,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun downloadModels() {
         downloadCancelled = false
         val todo = withContext(Dispatchers.IO) { models.missing() }
-        val mb = withContext(Dispatchers.IO) { models.missingBytes(todo) }.let { if (it > 0) (it + 999_999) / 1_000_000 else 160 }
+        val mb = withContext(Dispatchers.IO) { models.missingBytes(todo) }.let { if (it > 0) (it + 999_999) / 1_000_000 else 175 }
         when (Network.kind(ctx)) {
             Network.Kind.None -> {
                 _screen.value = Screen.Download(

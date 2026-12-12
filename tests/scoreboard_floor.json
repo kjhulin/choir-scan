@@ -1,27 +1,27 @@
 {
  "bach_bwv244.10/clean": {
   "choice_right": 0,
-  "right": 31,
+  "right": 32,
+  "syllables_right": 0,
+  "wrong_unflagged": 0
+ },
+ "bach_bwv244.10/photo": {
+  "choice_right": 1,
+  "right": 24,
   "syllables_right": 0,
   "wrong_unflagged": 1
  },
- "bach_bwv244.10/photo": {
-  "choice_right": 0,
-  "right": 24,
-  "syllables_right": 0,
-  "wrong_unflagged": 3
- },
  "bach_bwv57.8/clean": {
   "choice_right": 0,
-  "right": 32,
-  "syllables_right": 18,
+  "right": 31,
+  "syllables_right": 19,
   "wrong_unflagged": 0
  },
  "bach_bwv57.8/photo": {
   "choice_right": 0,
-  "right": 31,
+  "right": 32,
   "syllables_right": 20,
-  "wrong_unflagged": 1
+  "wrong_unflagged": 0
  },
  "bach_bwv66.6/clean": {
   "choice_right": 0,
@@ -30,8 +30,8 @@
   "wrong_unflagged": 0
  },
  "bach_bwv66.6/photo": {
-  "choice_right": 0,
-  "right": 36,
+  "choice_right": 1,
+  "right": 35,
   "syllables_right": 0,
   "wrong_unflagged": 0
  },
@@ -43,7 +43,7 @@
  },
  "bwv10.7_closed/photo": {
   "choice_right": 0,
-  "right": 31,
+  "right": 32,
   "syllables_right": 17,
   "wrong_unflagged": 0
  },
@@ -74,13 +74,13 @@
  "bwv108.6_open/clean": {
   "choice_right": 0,
   "right": 40,
-  "syllables_right": 28,
+  "syllables_right": 30,
   "wrong_unflagged": 0
  },
  "bwv108.6_open/photo": {
   "choice_right": 0,
   "right": 40,
-  "syllables_right": 28,
+  "syllables_right": 30,
   "wrong_unflagged": 0
  },
  "bwv140.7_closed/clean": {
@@ -110,7 +110,7 @@
  "bwv144.6_closed/clean": {
   "choice_right": 0,
   "right": 40,
-  "syllables_right": 25,
+  "syllables_right": 26,
   "wrong_unflagged": 0
  },
  "bwv144.6_closed/photo": {
@@ -128,7 +128,7 @@
  "bwv144.6_open/photo": {
   "choice_right": 0,
   "right": 40,
-  "syllables_right": 23,
+  "syllables_right": 26,
   "wrong_unflagged": 0
  },
  "choral/bwv101.7/clean": {
@@ -158,7 +158,7 @@
  "choral/bwv103.6/clean": {
   "choice_right": 0,
   "right": 48,
-  "syllables_right": 34,
+  "syllables_right": 33,
   "wrong_unflagged": 0
  },
  "choral/bwv103.6/photo": {
@@ -193,7 +193,7 @@
  },
  "choral/bwv110.7/clean": {
   "choice_right": 0,
-  "right": 39,
+  "right": 40,
   "syllables_right": 36,
   "wrong_unflagged": 0
  },
