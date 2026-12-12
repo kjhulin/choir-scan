@@ -6,7 +6,9 @@ its "3" as 5), and when it reads a rest under it on the other staff of a grand s
 multi-rest is chorded and homr writes it as one bar. Either way every later bar of that part
 is out of step with the printed bar numbers and with the parts it is sung with. OCR reads the
 number, so a rest-only bar with a number printed just above its staff becomes one
-multi-measure rest of that many bars. homr can also read the thick bar as a few notes far
+multi-measure rest of that many bars. Two other numbers sit there and are not counts: the
+speed of a metronome mark ("Andante ♩ = 63", Joseph's Carol: its first bar of solo rest
+became 63 bars) and the bar number printed over the clef at the start of a line (its "106"). homr can also read the thick bar as a few notes far
 below the staff (Lamb of God's "2" bars came out as D2 and E2); a bar with a number over it
 whose every note homr is unsure of is taken as the multi-measure rest too.
 
@@ -63,16 +65,39 @@ def _bars(symbols: list[Any]) -> list[tuple[int, int]]:
     return out
 
 
+def _is_tempo_number(w: dict[str, Any], words: list[dict[str, Any]]) -> bool:
+    """A number that is the speed of a metronome mark ("♩ = 63", "c. 72"): the word just
+    before it on the same line is "=" (or ends with it) or "c."/"ca."."""
+    top, bottom, left = float(w["top"]), float(w["bottom"]), float(w["left"])
+    h = max(bottom - top, 1.0)
+    for o in words:
+        if o is w:
+            continue
+        ot, ob = float(o["top"]), float(o["bottom"])
+        if min(bottom, ob) - max(top, ot) < 0.5 * min(h, max(ob - ot, 1.0)):
+            continue  # not on the same line
+        gap = left - float(o["right"])
+        if not -0.5 * h <= gap <= 2 * h:
+            continue  # not just before it
+        text = str(o.get("text", "")).strip().lower()
+        if text.endswith("=") or text in ("c.", "ca.", "c", "ca"):
+            return True
+    return False
+
+
 def _number_over(words: list[dict[str, Any]], top: float, x0: float, x1: float,
                  used: set[int] | None = None) -> int | None:
-    """A number printed just above the staff whose top line is at `top`, between x0 and x1.
-    Words whose index is in `used` (already given to a bar) are skipped; the one found is added."""
+    """A number printed just above the staff whose top line is at `top`, between x0 and x1
+    (not the speed of a metronome mark printed there). Words whose index is in `used`
+    (already given to a bar) are skipped; the one found is added."""
     best = None
     for i, w in enumerate(words):
         if used is not None and i in used:
             continue
         text = str(w.get("text", "")).strip()
         if not _NUMBER.match(text):
+            continue
+        if _is_tempo_number(w, words):
             continue
         h = max(float(w["bottom"]) - float(w["top"]), 1.0)
         cx = (float(w["left"]) + float(w["right"])) / 2
@@ -87,6 +112,14 @@ def _number_over(words: list[dict[str, Any]], top: float, x0: float, x1: float,
     if used is not None:
         used.add(best[2])
     return best[1]
+
+
+def _first_sounding(body: list[Any]) -> int:
+    return next((i for i, s in enumerate(body) if s.rhythm.startswith(("note", "rest", "measureRest"))), len(body))
+
+
+def _is_line_start(symbol: Any) -> bool:
+    return symbol.rhythm.startswith(("clef", "keySignature", "timeSignature"))
 
 
 def fix_counts(symbols: list[Any], top: float, left: float, right: float, words: list[dict[str, Any]]) -> tuple[list[Any], int]:
@@ -115,6 +148,11 @@ def fix_counts(symbols: list[Any], top: float, left: float, right: float, words:
             # The bar's horizontal range: from the barline before (or the staff's start) to the next
             xs = [x for x in (_x(s) for s in rests) if x is not None]
             x0 = _x(symbols[start - 1]) if start > 0 and _x(symbols[start - 1]) is not None else left
+            # The bar starts after the clef, key and time signature at the start of a line: a
+            # number over those is the bar number printed at the line's start, not a rest count
+            head = [x for x in (_x(s) for s in body[: _first_sounding(body)] if _is_line_start(s)) if x is not None]
+            if head:
+                x0 = max(x0, max(head))
             x1 = _x(symbols[end]) if end < len(symbols) and _x(symbols[end]) is not None else right
             if xs:
                 x0, x1 = min(x0, min(xs)), max(x1, max(xs))

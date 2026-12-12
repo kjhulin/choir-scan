@@ -75,6 +75,22 @@ staff = start() + [unsure("note_2.", "D4", x=1662, conf=0.9), sym("barline", x=2
 fixed, n = multirest.fix_counts(staff, 1268, 70, 2117, [word("2", 1830, 1227, 1858, 1265)])
 check("sure notes under a 2 kept", ([s.rhythm for s in fixed], n), ([s.rhythm for s in staff], 0))
 
+# 3c. Joseph's Carol (Kevin's phone, 2026-12-11): the solo staff rests in its first bar under
+# "Andante tranquillo ♩ = 63", and a later line starts with a bar of rest under the bar number
+# "106" printed over the clef. Neither number is a rest count.
+staff = start() + [sym("rest_2", x=600), sym("barline", x=800), sym("note_4", "C4", x=850), sym("barline", x=1000)]
+tempo = [word("Andante", 307, 391, 422, 422), word("tranquillo", 434, 391, 578, 422),
+         word("=", 604, 391, 620, 422), word("63", 632, 391, 662, 422)]
+fixed, n = multirest.fix_counts(staff, 465, 190, 1465, tempo)
+check("metronome speed over a bar of rest is not a count", ([s.rhythm for s in fixed], n), ([s.rhythm for s in staff], 0))
+fixed, n = multirest.fix_counts(staff, 465, 190, 1465, [word("c.", 590, 391, 616, 422), word("63", 632, 391, 662, 422)])
+check("'c. 63' is not a count either", n, 0)
+staff = [sym("clef_G2", x=110), sym("keySignature_-3", x=170), sym("rest_2", x=600), sym("barline", x=800)]
+fixed, n = multirest.fix_counts(staff, 19503, 83, 1490, [word("106", 86, 19457, 131, 19477)])
+check("bar number over the clef is not a count", ([s.rhythm for s in fixed], n), ([s.rhythm for s in staff], 0))
+fixed, n = multirest.fix_counts(staff, 19503, 83, 1490, [word("106", 86, 19457, 131, 19477), word("4", 590, 19470, 610, 19495)])
+check("a count over the bar itself still counts", [s.rhythm for s in fixed][2], "rest_4m")
+
 # 4. A staff not printed in a system keeps step with a multi-rest
 shown = start() + [sym("rest_6m", x=480), sym("barline"), sym("note_1", "C5"), sym("barline")]
 rests = multirest.rests_like(shown, False)
