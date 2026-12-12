@@ -4,6 +4,8 @@ import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import android.os.SystemClock
+import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -100,7 +102,11 @@ object OrtBridge {
         names.forEachIndexed { i, name -> inputs[name] = tensors.getValue(handles[i]) }
         // The Result is not closed on purpose: its tensors are handed out as handles
         // and closed one by one in release().
+        val started = SystemClock.elapsedRealtime()
         val result = session.run(inputs, outputNames.toSet())
+        val took = SystemClock.elapsedRealtime() - started
+        // Only the slow runs (the staff finder's batches, the encoder), not every decoder step
+        if (took >= 200) Log.i("ChoirScan", "ONNX ${pathOf[sessionId]?.substringAfterLast('/')} took $took ms")
         return IntArray(outputNames.size) { i ->
             val value = result.get(outputNames[i]).orElseThrow {
                 IllegalStateException("Missing output ${outputNames[i]}")
