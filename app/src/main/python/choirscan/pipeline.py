@@ -10,6 +10,8 @@ from __future__ import annotations
 import contextlib
 
 import os
+import sys
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -611,6 +613,23 @@ def detect(
     """
     pages = pages or [Page(image_path)]
     keep = {p.path for p in pages}
+    # Pages after the first that still need homr's staff finder: their model runs overlap
+    # the previous page's Python work (compat.prefetch_pages)
+    compat.prefetch_pages([p.path for p in pages[1:] if not _is_cached(p.path)])
+    try:
+        return _detect_pages(pages, keep, staves_per_system, progress, view)
+    finally:
+        compat.prefetch_pages([])
+
+
+def _is_cached(path: str) -> bool:
+    hit = _detected.get(path)
+    return hit is not None and hit[0] == os.path.getmtime(path)
+
+
+def _detect_pages(
+    pages: list[Page], keep: set[str], staves_per_system: int, progress: Progress | None, view: PageView | None
+) -> list[list[StaffBox]]:
     out: list[list[StaffBox]] = []
     n = len(pages)
     for i, page in enumerate(pages):
@@ -619,8 +638,10 @@ def detect(
             progress(stage, 0.05 + 0.9 * i / n)
         if view is not None:
             view(i, [], working=True)
+        started = time.perf_counter()
         with _staff_progress(progress, stage, 0.05 + 0.9 * i / n, 0.9 * 0.85 / n):
             found = _detect(page.path, keep)
+        print(f"choirscan: staves on page {i + 1}/{n} took {time.perf_counter() - started:.1f} s", file=sys.stderr)
         if found is None:
             if view is not None:
                 view(i, [], skipped=True)
