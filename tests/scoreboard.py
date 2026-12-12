@@ -19,7 +19,8 @@ Cases:
 Also lyrics: syllables of the first verse matched in order against the answer key. A private
 case can carry its own lyric key in expected.json, "lyrics": {voice code: {verse: "Sing of Ma- ry,
 ..."}} (syllables split by spaces, a trailing "-" ignored), checked by eye; letters and apostrophes
-are compared, case and punctuation aren't.
+are compared, case and punctuation aren't. "bar_count": N fails the run when the section
+isn't read as N bars (a misread multi-measure rest count throws off every later bar).
 
   python tests/scoreboard.py [--models DIR] [--private DIR] [--only NAME] [--json OUT] [--update]
 
@@ -94,7 +95,8 @@ def private_cases(root: str) -> list[dict]:
         exp = json.load(open(exp_path))
         gt = os.path.join(folder, exp["gt"]) if exp.get("gt") else None
         case = dict(name=name, set="private", gt=gt, gt_codes=exp.get("gt_codes"), layout={"systems": exp["labels"]},
-                    bars_off=exp.get("bars_off", []), meters=exp.get("meters", {}), lyrics=exp.get("lyrics", {}))
+                    bars_off=exp.get("bars_off", []), meters=exp.get("meters", {}), lyrics=exp.get("lyrics", {}),
+                    bar_count=exp.get("bar_count"))
         if "image" in exp:
             case.update(image=os.path.join(folder, exp["image"]),
                         words=open(os.path.join(folder, exp.get("words", "words.json"))).read())
@@ -432,6 +434,8 @@ def run(case: dict) -> dict:
             out["meters_wrong"] = {b: got[int(b)] if int(b) < len(got) else None
                                    for b, want in case["meters"].items()
                                    if int(b) >= len(got) or got[int(b)] != want}
+        if case.get("bar_count"):
+            out["bar_count"] = (case["bar_count"], nbars)
         if case.get("lyrics"):
             out["lyrics"] = lyric_key_scores(case["lyrics"], r["path"], r["voices"])
         if case.get("gt"):
@@ -539,6 +543,9 @@ if os.path.exists(FLOOR):  # checked before --update too, so it can't hide a dro
     for r in results:
         if r.get("meters_wrong"):
             print(f"WRONG TIME SIGNATURE: {r['name']}: {r['meters_wrong']}")
+            ok = False
+        if r.get("bar_count") and r["bar_count"][0] != r["bar_count"][1]:
+            print(f"WRONG BAR COUNT: {r['name']}: read {r['bar_count'][1]} bars, want {r['bar_count'][0]}")
             ok = False
         if r["set"] == "public" and r.get("error"):
             print(f"ERROR: {r['name']}")
