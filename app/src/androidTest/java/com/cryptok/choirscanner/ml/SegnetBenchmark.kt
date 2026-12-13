@@ -45,19 +45,22 @@ class SegnetBenchmark {
             if (!spin) addConfigEntry("session.intra_op.allow_spinning", "0")
         }
 
-        val configs = listOf<Pair<String, () -> OrtSession.SessionOptions>>(
+        val all = listOf<Pair<String, () -> OrtSession.SessionOptions>>(
             "cpu 4 threads (current)" to { opts(4) },
             "cpu 4 threads, no spin" to { opts(4, spin = false) },
-            "cpu 2 threads" to { opts(2) },
             "cpu 3 threads" to { opts(3) },
             "cpu 5 threads" to { opts(5) },
-            "cpu 6 threads" to { opts(6) },
-            "cpu 8 threads" to { opts(8) },
             "xnnpack 4 threads" to { opts(1).apply { addXnnpack(mapOf("intra_op_num_threads" to "4")) } },
             "xnnpack 5 threads" to { opts(1).apply { addXnnpack(mapOf("intra_op_num_threads" to "5")) } },
-            "nnapi" to { opts(4).apply { addNnapi() } },
-            "nnapi fp16" to { opts(4).apply { addNnapi(java.util.EnumSet.of(ai.onnxruntime.providers.NNAPIFlags.USE_FP16)) } },
         )
+        // A hot phone slows down a lot, so: pause between settings (-e pause seconds) and run
+        // the list twice, the second time in reverse order
+        val args = InstrumentationRegistry.getArguments()
+        val pauseMs = (args.getString("pause") ?: "60").toLong() * 1000
+        val configs = all + all.reversed()
+        val power = InstrumentationRegistry.getInstrumentation().targetContext
+            .getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+        fun thermal() = if (android.os.Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else -1
         for ((name, make) in configs) {
             try {
                 val t0 = SystemClock.elapsedRealtime()
@@ -72,12 +75,12 @@ class SegnetBenchmark {
                         }
                     }
                     val runs = times.drop(1).sorted()
-                    log("$name: load ${load} ms, first ${times[0]} ms, batch of $batch median ${runs[1]} ms (min ${runs[0]}, max ${runs[2]})")
+                    log("[thermal ${thermal()}] $name: load ${load} ms, first ${times[0]} ms, batch of $batch median ${runs[1]} ms (min ${runs[0]}, max ${runs[2]})")
                 }
             } catch (e: Throwable) {
                 log("$name: failed ${e.javaClass.simpleName}: ${e.message?.take(200)}")
             }
-            SystemClock.sleep(3000) // let the phone cool a little between settings
+            SystemClock.sleep(pauseMs)
         }
     }
 }
