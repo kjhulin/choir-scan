@@ -21,6 +21,8 @@ android {
         versionCode = ((project.findProperty("versionCode") as String?)
             ?: System.getenv("GITHUB_RUN_NUMBER") ?: "2").toInt()
         versionName = (project.findProperty("versionName") as String?) ?: "0.1.1"
+        // Only for on-phone benchmarks (app/src/androidTest), run with adb, never in CI
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // Phones are arm64; x86_64 is for the emulator.
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -126,5 +128,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.ui:ui-tooling-preview")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("org.json:json:20240303")
 }
