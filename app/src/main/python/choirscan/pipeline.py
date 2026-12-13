@@ -611,20 +611,10 @@ def detect(
     boxes are given in the joined image's pixels. Pages without music are left out.
     [view] is shown each page's systems as they are found (in the page's pixels).
     """
+    # Pages are read one after another: overlapping the next page's model run with this
+    # page's Python work made both slower on a Pixel 8 Pro (they share its few fast cores)
     pages = pages or [Page(image_path)]
-    keep = {p.path for p in pages}
-    # Pages after the first that still need homr's staff finder: their model runs overlap
-    # the previous page's Python work (compat.prefetch_pages)
-    compat.prefetch_pages([p.path for p in pages[1:] if not _is_cached(p.path)])
-    try:
-        return _detect_pages(pages, keep, staves_per_system, progress, view)
-    finally:
-        compat.prefetch_pages([])
-
-
-def _is_cached(path: str) -> bool:
-    hit = _detected.get(path)
-    return hit is not None and hit[0] == os.path.getmtime(path)
+    return _detect_pages(pages, {p.path for p in pages}, staves_per_system, progress, view)
 
 
 def _detect_pages(
