@@ -217,6 +217,10 @@ private fun Player(
     val prefs = remember { context.getSharedPreferences("choirscan", android.content.Context.MODE_PRIVATE) }
     var volumeBars by remember { mutableStateOf(prefs.getBoolean("mixer_bars", false)) }
     var musicLayout by remember { mutableStateOf(MusicLayout.load(prefs)) }
+    // The verse picked in Music layout also picks its rhythm: its own syllables on tied notes are
+    // sung again, and the small notes printed for it replace the normal ones
+    val timed = remember(score, musicLayout.verse) { score.forVerse(musicLayout.verse) }
+    LaunchedEffect(e, timed) { e.setNotes(timed) }
     var view by remember {
         mutableStateOf(PlayerView.entries.firstOrNull { it.name == prefs.getString("player_view", null) } ?: PlayerView.Clean)
     }
@@ -262,7 +266,7 @@ private fun Player(
         val b = loopBars.endInclusive.roundToInt().coerceIn(a + 1, score.bars)
         ExportTrackDialog(
             practiceXml = section.practiceXml,
-            score = score,
+            score = timed,
             title = section.title,
             settings = TrackSettings(levels.toList(), instrument, bpm.toDouble(), countIn, 0.0, score.length),
             mixLabel = mixLabel,
@@ -420,7 +424,7 @@ private fun Player(
 
         // ---- How the clean score is drawn
         if (full && showLayout && clean) {
-            MusicLayoutPanel(musicLayout, score.verses, hasMine = mineIndex >= 0) {
+            MusicLayoutPanel(musicLayout, score.verses, hasMine = mineIndex >= 0, verseRhythm = score.hasVerseRhythm) {
                 musicLayout = it
                 it.save(prefs)
             }

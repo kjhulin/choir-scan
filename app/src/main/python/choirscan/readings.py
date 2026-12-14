@@ -83,7 +83,7 @@ def parse_bar(measure: ET.Element, divisions: int, fifths: int, target: Fraction
             bar.simple = False
             t += int(el.findtext("duration", "0")) * (-1 if el.tag == "backup" else 1)
         elif el.tag == "note":
-            if el.find("grace") is not None:
+            if el.find("grace") is not None or el.find("cue") is not None:
                 continue
             if el.find("chord") is not None:
                 if bar.events:

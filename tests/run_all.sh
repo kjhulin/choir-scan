@@ -22,7 +22,7 @@ run() { echo "== $*"; "$PY" "$@" || failed+=("$1"); }
 for t in lyrics tempo voices rhythm staffmap bar_count triplets candidates readings keys clefs meter multirest; do run -I tests/test_${t}_units.py; done
 run -I tests/test_staff_start.py
 run -I tests/test_no_onnxruntime.py
-for t in run_tests test_staff_changes test_keyboard test_old_opencv test_multipage test_corpus scoreboard; do
+for t in run_tests test_staff_changes test_cue_notes test_keyboard test_old_opencv test_multipage test_corpus scoreboard; do
   run tests/$t.py --models $M
 done
 if [ ${#failed[@]} -gt 0 ]; then echo "FAILED: ${failed[*]}"; exit 1; fi

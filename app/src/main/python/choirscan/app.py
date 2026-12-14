@@ -291,6 +291,10 @@ def recognize(image_path: str, layout_json: str, words_json: str, out_dir: str, 
             # No guessing: say where the meter couldn't be read (the old one is kept there)
             at = ", ".join(str(first_bar + g) for g in sorted(unread_meters))
             warnings.append(f"Time signature: couldn't read the one printed at bar {at}; check the beats there.")
+        # Small notes for one verse's rhythm: a second voice of their bar, as printed
+        from choirscan import cue  # noqa: PLC0415
+
+        cue.finish(score)
         path = os.path.join(out_dir, "full.musicxml")
         _write(score, path)
         from choirscan import positions  # noqa: PLC0415

@@ -28,7 +28,7 @@ from homr.system_repair import repair_systems  # noqa: E402
 from homr.transformer.configs import Config, default_config  # noqa: E402
 from homr.transformer.vocabulary import EncodedSymbol  # noqa: E402
 
-from choirscan import barlines, clefs, model_files, multirest, strays, triplets  # noqa: E402
+from choirscan import barlines, clefs, cue, model_files, multirest, strays, triplets  # noqa: E402
 
 Progress = Callable[[str, float], None]
 
@@ -102,6 +102,9 @@ class Recognition:
     split_bars: int = 0  # barlines added where homr read two bars as one
     multirests: int = 0  # multi-measure rests set to the number printed over them
     joined_bars: int = 0  # bars split over a line break, joined into one
+    cue_notes: int = 0  # small notes for one verse's rhythm (choirscan.cue)
+    # Where the cue notes are on the image: their onset is their place in the bar
+    cue_anchors: list[NoteAnchor] = field(default_factory=list)
 
     @property
     def system_starts(self) -> list[int]:
@@ -488,11 +491,24 @@ def _generate_xml(voices: list[list[Any]]) -> ET.Element:
     from homr import music_xml_generator as mxg  # noqa: PLC0415
 
     drop = mxg._remove_position_attributes
+    build = mxg.build_note_or_rest
+
+    def build_note(model_note: Any, *args: Any, **kwargs: Any) -> ET.Element:
+        note = build(model_note, *args, **kwargs)
+        onset = getattr(model_note, "cue_onset", None)
+        if onset is not None:
+            # A cue note (choirscan.cue): a grace note until cue.finish() gives it its place
+            note.set(cue.ONSET, str(onset))
+            note.set(cue.LENGTH, str(model_note.cue_length))
+        return note
+
     mxg._remove_position_attributes = lambda part: None
+    mxg.build_note_or_rest = build_note
     try:
         return generate_xml(XmlGeneratorArguments(False, None, None), voices, "")
     finally:
         mxg._remove_position_attributes = drop
+        mxg.build_note_or_rest = build
 
 
 _detected: dict[str, tuple[float, Any]] = {}  # image path -> (mtime, detection or None), reused by recognize
@@ -917,6 +933,8 @@ def recognize(
                 # Multi-measure rests: as many bars as the number printed over them
                 symbols, fixed = multirest.fix_counts(symbols, box.top, box.left, box.right, words or [])
                 rec.multirests += fixed
+                # Small notes printed for one verse's rhythm
+                rec.cue_notes += cue.mark(symbols, staff, to_input)
                 if symbols:
                     results[(sys_index, box.slot)] = symbols
         del image
@@ -975,9 +993,11 @@ def recognize(
             coords = getattr(sym, "image_coordinates", None)
             if coords is None:
                 continue
-            rec.anchors.append(
+            cue_onset = getattr(sym, "cue_onset", None)
+            (rec.cue_anchors if cue_onset is not None else rec.anchors).append(
                 NoteAnchor(
-                    k, sym.position, system, measure, onset, float(coords[0]), float(coords[1]),
+                    k, sym.position, system, measure, onset if cue_onset is None else cue_onset,
+                    float(coords[0]), float(coords[1]),
                     float(getattr(sym, "confidence", 1.0)),
                     getattr(sym, "alternatives", None),
                 )

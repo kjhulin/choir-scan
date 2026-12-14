@@ -33,11 +33,21 @@ class PlayerEngine(context: Context, private val score: PracticeScore) {
 
     // Note events, sorted by time with note-offs before note-ons at the same time
     private class Ev(val q: Double, val on: Boolean, val ch: Int, val key: Int)
-    private val events: List<Ev> = score.voices.flatMapIndexed { ch, v ->
+    @Volatile private var events: List<Ev> = eventsOf(score)
+
+    private fun eventsOf(s: PracticeScore): List<Ev> = s.voices.flatMapIndexed { ch, v ->
         v.notes.filter { it.midi != null }.flatMap { n ->
             listOf(Ev(n.start, true, ch, n.midi!!), Ev(n.end - 0.02, false, ch, n.midi))
         }
     }.sortedWith(compareBy<Ev>({ it.q }, { it.on }))
+
+    /**
+     * Plays the same music timed another way (one verse's rhythm, see [PracticeScore.forVerse]):
+     * same parts and bars, other notes. Takes effect at once, also while playing.
+     */
+    fun setNotes(timed: PracticeScore) {
+        events = eventsOf(timed)
+    }
 
     /** Quarter notes per minute: the tempo printed at the start of the section, else [DEFAULT_BPM]. */
     @Volatile var bpm = startTempo(score)
@@ -191,12 +201,19 @@ class PlayerEngine(context: Context, private val score: PracticeScore) {
         var q = begin - clicks * beatQ
         val clickTimes = (0 until clicks).map { begin - (clicks - it) * beatQ }
         var nextClick = 0
+        var events = this.events
         var idx = events.indexOfFirst { it.q >= begin - 1e-9 }.let { if (it < 0) events.size else it }
         var frames = 0L
         Tsf.nativeAllOff(synth)
         this.clicks.clear()
         while (!stopRequested) {
             while (true) commands.poll()?.invoke() ?: break
+            if (this.events !== events) {
+                // Another verse's rhythm: carry on from here with its notes
+                events = this.events
+                Tsf.nativeAllOff(synth)
+                idx = events.indexOfFirst { it.q >= q - 1e-9 }.let { if (it < 0) events.size else it }
+            }
             // quarters per frame; the printed tempo changes scale the set tempo
             val step = bpm * tempoMap.factorAt(maxOf(q, begin)) / 60.0 / rate
             val blockEnd = q + step * block

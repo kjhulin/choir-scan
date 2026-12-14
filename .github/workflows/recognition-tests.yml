@@ -80,6 +80,8 @@ jobs:
         run: python tests/run_tests.py --models ~/.cache/choirscan-models
       - name: Staves that change between systems (solo staff, shared then split)
         run: python tests/test_staff_changes.py --models ~/.cache/choirscan-models
+      - name: Small notes for one verse's rhythm (cue notes)
+        run: python tests/test_cue_notes.py --models ~/.cache/choirscan-models
       - name: Piano and organ parts
         run: python tests/test_keyboard.py --models ~/.cache/choirscan-models
       - name: Works with OpenCV 4.5-style argument checks (as on the phone)

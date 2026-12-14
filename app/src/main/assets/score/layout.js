@@ -127,7 +127,11 @@ const ScoreLayout = (() => {
         }
         if (!kid(c, "chord") && !kid(c, "grace")) cursor += d;
       } else if (tag === "backup") cursor -= d;
-      else if (tag === "forward") cursor += d;
+      else if (tag === "forward") {
+        cursor += d;
+        // a forward inside a second voice (small cue notes for one verse) moves with its voice
+        if (kid(c, "voice")) kid(c, "voice").textContent = String(Math.min(4, Math.max(1, parseInt(text(c, "voice"), 10) || 1)) + st.voiceBase);
+      }
       into.appendChild(c);
     }
     return cursor;

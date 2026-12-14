@@ -35,6 +35,14 @@ data class Voice(val id: String, val name: String, val notes: List<PNote>, val c
     }
 }
 
+/** A note (or rest) as written in the file, before ties are joined. Times in quarters; [onset] from the bar start. */
+internal class Raw(
+    val measure: Int, val onset: Double, var dur: Double, val midi: Int?,
+    val tieStart: Boolean, val tieStop: Boolean, val lyrics: List<Lyric>,
+    /** A small note printed for one verse's rhythm (MusicXML `<cue/>`). */
+    val cue: Boolean = false,
+)
+
 /**
  * The practice MusicXML (one part per voice, or per keyboard hand) as timed notes. Only what the player needs:
  * pitches, durations, ties, chords, rests and lyrics. Repeats are played straight through.
@@ -47,6 +55,10 @@ class PracticeScore(
     val beatType: Int,
     /** Tempo marks and changes printed in the section (`<sound tempo>` and words like "rit."), in time order. */
     val tempoMarks: List<TempoMark> = emptyList(),
+    /** The notes as read from the file, to time them again for one verse ([forVerse]). */
+    private val source: Source? = null,
+    /** The verse these voices are timed for, 0 for the printed rhythm. */
+    val verse: Int = 0,
 ) {
     /** Quarter notes per minute printed at the start of the section, if the scan read one. */
     val tempo: Double? get() = tempoMarks.firstOrNull { it.q < 1e-6 && it.kind == TempoKind.Set }?.bpm
@@ -55,7 +67,32 @@ class PracticeScore(
     val tempoMap: TempoMap by lazy { TempoMap(tempoMarks, barStarts, tempo ?: DEFAULT_BPM) }
     val length get() = barStarts.last()
     val bars get() = barStarts.size - 1
-    val verses: Int = voices.flatMap { v -> v.notes.flatMap { n -> n.lyrics.map { it.verse } } }.maxOrNull() ?: 0
+    val verses: Int = source?.verses ?: (voices.flatMap { v -> v.notes.flatMap { n -> n.lyrics.map { it.verse } } }.maxOrNull() ?: 0)
+
+    /**
+     * The same music timed for one verse: where that verse has its own syllable under a tied note,
+     * the note is sung again, and small (cue) notes printed for that verse's rhythm are sung in
+     * place of the normal notes they go with. Verse 0 is the printed rhythm.
+     */
+    fun forVerse(verse: Int): PracticeScore {
+        val src = source ?: return this
+        val v = if (verse in 1..verses) verse else 0
+        if (v == this.verse) return this
+        return PracticeScore(timeVoices(src, barStarts, v), barStarts, beats, beatType, tempoMarks, src, v)
+    }
+
+    /** Whether some verse is timed differently from the printed rhythm (a re-sung tied note or cue notes). */
+    val hasVerseRhythm: Boolean get() = source?.parts?.any { (_, raws) ->
+        raws.any { r -> r.cue || (r.tieStop && r.lyrics.isNotEmpty()) }
+    } ?: false
+
+    /** The file's notes per part, before ties are joined. */
+    class Source internal constructor(
+        internal val parts: List<Pair<String, List<Raw>>>,
+        internal val names: Map<String, String>,
+        internal val codes: Map<String, String>,
+        internal val verses: Int,
+    )
 
     /** Quarter notes per counted beat (1 in 4/4, 0.5 in 6/8, 2 in 2/2). */
     val beatLength get() = 4.0 / beatType
@@ -96,10 +133,63 @@ class PracticeScore(
 
         private fun Element.text(name: String): String? = child(name)?.textContent?.trim()
 
-        private class Raw(
-            val measure: Int, val onset: Double, var dur: Double, val midi: Int?,
-            val tieStart: Boolean, val tieStop: Boolean, val lyrics: List<Lyric>,
-        )
+        /**
+         * Times each part's notes for [verse] (0: the printed rhythm). Tied notes are joined, except
+         * where the verse has its own syllable on the tied-to note. A run of cue notes is sung only
+         * in the verses whose lyrics sit under it; there it takes the place of the normal notes that
+         * start under it, and a normal note running into it is cut short.
+         */
+        private fun timeVoices(src: Source, starts: List<Double>, verse: Int): List<Voice> = src.parts.map { (id, all) ->
+            // Runs of cue notes, bar by bar, one note right after the other
+            val runs = ArrayList<Triple<Int, ClosedFloatingPointRange<Double>, Set<Int>>>()
+            val cues = all.filter { it.cue }.sortedWith(compareBy({ it.measure }, { it.onset }))
+            var i = 0
+            while (i < cues.size) {
+                var j = i
+                while (j + 1 < cues.size && cues[j + 1].measure == cues[i].measure &&
+                    abs(cues[j + 1].onset - (cues[j].onset + cues[j].dur)) < 1e-6
+                ) j++
+                val run = cues.subList(i, j + 1)
+                runs.add(Triple(cues[i].measure, run.first().onset..(run.last().onset + run.last().dur), run.flatMap { r -> r.lyrics.map { it.verse } }.toSet()))
+                i = j + 1
+            }
+            val sung = runs.filter { verse > 0 && verse in it.third }
+            val raws = ArrayList<Raw>()
+            for (r in all) {
+                val mine = sung.filter { it.first == r.measure }
+                if (r.cue) {
+                    if (mine.any { r.onset >= it.second.start - 1e-6 && r.onset < it.second.endInclusive - 1e-6 }) raws.add(r)
+                    continue
+                }
+                if (mine.any { r.onset >= it.second.start - 1e-6 && r.onset < it.second.endInclusive - 1e-6 }) continue
+                val cut = mine.filter { r.onset < it.second.start - 1e-6 && r.onset + r.dur > it.second.start + 1e-6 }
+                    .minOfOrNull { it.second.start }
+                raws.add(if (cut == null) r else Raw(r.measure, r.onset, cut - r.onset, r.midi, false, r.tieStop, r.lyrics))
+            }
+            raws.sortWith(compareBy({ it.measure }, { it.onset }))
+            val notes = ArrayList<PNote>()
+            // Open ties by pitch, so a tied note extends the earlier one instead of re-striking
+            val open = HashMap<Int, Int>()
+            for (r in raws) {
+                val start = starts[r.measure] + r.onset
+                val ownSyllable = verse > 0 && r.lyrics.any { it.verse == verse }
+                if (r.midi != null && r.tieStop && !ownSyllable) {
+                    val idx = open[r.midi]
+                    if (idx != null && abs(notes[idx].end - start) < 1e-6) {
+                        val prev = notes[idx]
+                        notes[idx] = prev.copy(dur = prev.dur + r.dur, lyrics = prev.lyrics + r.lyrics)
+                        if (!r.tieStart) open.remove(r.midi)
+                        continue
+                    }
+                }
+                notes.add(PNote(start, r.dur, r.midi, r.measure, r.onset, r.lyrics))
+                if (r.midi != null) {
+                    if (r.tieStart) open[r.midi] = notes.size - 1 else open.remove(r.midi)
+                }
+            }
+            notes.sortBy { it.start }
+            Voice(id, src.names[id] ?: id, notes, src.codes[id] ?: "")
+        }
 
         fun parse(input: InputStream): PracticeScore {
             val f = DocumentBuilderFactory.newInstance()
@@ -179,7 +269,7 @@ class PracticeScore(
                                     if (text.isEmpty()) null
                                     else Lyric(l.getAttribute("number").toIntOrNull() ?: 1, text, l.text("syllabic") ?: "single")
                                 }
-                                raws.add(Raw(m, start, dur, midi, "start" in ties, "stop" in ties, lyrics))
+                                raws.add(Raw(m, start, dur, midi, "start" in ties, "stop" in ties, lyrics, el.child("cue") != null))
                                 if (!isChord) {
                                     lastStart = pos
                                     pos += dur
@@ -203,36 +293,16 @@ class PracticeScore(
             }
             starts.add(t)
 
-            val voices = parts.map { (id, raws) ->
-                val notes = ArrayList<PNote>()
-                // Open ties by pitch, so a tied note extends the earlier one instead of re-striking
-                val open = HashMap<Int, Int>()
-                for (r in raws) {
-                    val start = starts[r.measure] + r.onset
-                    if (r.midi != null && r.tieStop) {
-                        val idx = open[r.midi]
-                        if (idx != null && abs(notes[idx].end - start) < 1e-6) {
-                            val prev = notes[idx]
-                            notes[idx] = prev.copy(dur = prev.dur + r.dur, lyrics = prev.lyrics + r.lyrics)
-                            if (!r.tieStart) open.remove(r.midi)
-                            continue
-                        }
-                    }
-                    notes.add(PNote(start, r.dur, r.midi, r.measure, r.onset, r.lyrics))
-                    if (r.midi != null) {
-                        if (r.tieStart) open[r.midi] = notes.size - 1 else open.remove(r.midi)
-                    }
-                }
-                notes.sortBy { it.start }
-                Voice(id, names[id] ?: id, notes, codes[id] ?: "")
-            }
+            val verses = parts.maxOfOrNull { (_, raws) -> raws.maxOfOrNull { r -> r.lyrics.maxOfOrNull { it.verse } ?: 0 } ?: 0 } ?: 0
+            val source = Source(parts, names, codes, verses)
+            val voices = timeVoices(source, starts, 0)
             // The same mark is often printed over every staff: keep one
             val tempoMarks = ArrayList<TempoMark>()
             for ((m, onset, mark) in rawTempos.sortedBy { starts[it.first] + it.second }) {
                 val placed = mark.copy(q = starts[m] + onset)
                 if (tempoMarks.none { it.kind == placed.kind && abs(it.q - placed.q) < 0.5 }) tempoMarks.add(placed)
             }
-            return PracticeScore(voices, starts, beats, beatType, tempoMarks)
+            return PracticeScore(voices, starts, beats, beatType, tempoMarks, source)
         }
     }
 }
