@@ -67,16 +67,24 @@ class DelaunayTriangulation:
             return np.full(len(points), -1, dtype=np.int32)
 
         points = np.atleast_2d(points)
-        result = np.full(len(points), -1, dtype=np.int32)
-
-        for i, point in enumerate(points):
-            for j, simplex in enumerate(self.simplices):
-                triangle = self.points[simplex]
-                if self._point_in_triangle(point, triangle):
-                    result[i] = j
-                    break
-
-        return result
+        # choirscan: the same test as _point_in_triangle for every point and triangle at once,
+        # same arithmetic in the same dtype, first matching triangle wins (was a Python loop,
+        # about half the time of reading a staff on a phone)
+        tri = self.points[self.simplices]
+        x0, y0 = tri[:, 0, 0], tri[:, 0, 1]
+        x1, y1 = tri[:, 1, 0], tri[:, 1, 1]
+        x2, y2 = tri[:, 2, 0], tri[:, 2, 1]
+        x, y = points[:, 0:1], points[:, 1:2]
+        denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+        usable = np.abs(denom) >= 1e-10
+        with np.errstate(divide="ignore", invalid="ignore"):
+            a = ((y1 - y2) * (x - x2) + (x2 - x1) * (y - y2)) / denom
+            b = ((y2 - y0) * (x - x2) + (x0 - x2) * (y - y2)) / denom
+            # numpy 1.26 works out the scalar `1 - a - b` in float64
+            c = 1 - a.astype(np.float64) - b.astype(np.float64)
+            inside = usable & (a >= -1e-10) & (b >= -1e-10) & (c >= -1e-10)
+        found = inside.any(axis=1)
+        return np.where(found, inside.argmax(axis=1), -1).astype(np.int32)
 
     def _point_in_triangle(self, point: NDArray, triangle: NDArray) -> bool:
         """Check if point is inside triangle using barycentric coordinates"""
