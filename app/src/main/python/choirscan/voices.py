@@ -136,6 +136,7 @@ class VoiceSpec:
 POSITION = "homr-position"  # see pipeline._generate_xml
 CONFIDENCE = "homr-conf"  # how sure homr was of a note (0-1), same
 UNSURE = 0.8  # the app's threshold for asking the user to check a note (candidates.UNSURE)
+CUE_ONSET = "choirscan-cue-onset"  # see choirscan.cue
 
 ATTR_ORDER = {"divisions": 0, "key": 1, "time": 2, "staves": 3, "clef": 4}
 
@@ -353,7 +354,26 @@ def _choose_lines(notes: list[SourceNote], count: int, codes: list[str] | None =
         if not layers:
             return [[]]
         main = max(layers.values(), key=lambda ns: len([n for n in ns if n.midi is not None]))
-        return [main]
+        main_layer = main[0].layer
+        has_main = {n.measure for n in main}
+        out = []
+        by_bar: dict[int, list[SourceNote]] = {}
+        for n in notes:
+            by_bar.setdefault(n.measure, []).append(n)
+        for m in sorted(by_bar):
+            bar = by_bar[m]
+            if m in has_main:
+                pick = main_layer
+            else:
+                # homr gave this bar's notes to the other layer only
+                counts: dict[str, int] = {}
+                for n in bar:
+                    if n.midi is not None and not n.is_grace:
+                        counts[n.layer] = counts.get(n.layer, 0) + 1
+                pick = max(counts, key=counts.__getitem__) if counts else bar[0].layer
+            # Small notes for one verse's rhythm (choirscan.cue) stay whatever layer they're in
+            out += [n for n in bar if n.layer == pick or (n.is_grace and n.element.get(CUE_ONSET) is not None)]
+        return [out]
     # Which layer is the upper singer: decided over the whole system, where a few notes
     # sung together don't sway it
     whole: dict[str, list[SourceNote]] = {}

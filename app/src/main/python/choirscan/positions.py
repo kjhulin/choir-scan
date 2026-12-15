@@ -38,7 +38,7 @@ def _onsets(part: ET.Element) -> list[tuple[int, Fraction]]:
             elif el.tag == "forward":
                 t += int(el.findtext("duration", "0"))
             elif el.tag == "note":
-                if el.find("chord") is not None or el.find("grace") is not None:
+                if el.find("chord") is not None or el.find("grace") is not None or el.find("cue") is not None:
                     continue
                 if el.find("rest") is None and t not in seen:
                     seen.add(t)

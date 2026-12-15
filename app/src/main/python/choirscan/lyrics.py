@@ -15,6 +15,8 @@ from fractions import Fraction
 from typing import Any
 
 from choirscan.pipeline import NoteAnchor, Recognition, StaffBox
+from choirscan.cue import LENGTH as CUE_LENGTH
+from choirscan.cue import ONSET as CUE_ONSET
 from choirscan.voices import VoicePart, is_keyboard, note_at
 
 NOT_LYRICS = re.compile(
@@ -617,6 +619,7 @@ def attach_lyrics(
             for k, v in enumerate(voices)
             if k < len(parts) and v.slots[box.system] == box.slot and not is_keyboard(v.code)
         ]
+        cue_groups = _cue_groups(rec, box, target_parts, xs)
         # Each singer's syllables go only to beats where that singer starts a note: two voices
         # on one staff have their own rhythm, and a syllable matched to a beat where only the
         # other voice moves would be lost.
@@ -629,6 +632,20 @@ def attach_lyrics(
         for verses, line in _numbered_lines(box_words):
             syllables = _syllables(_restore_hyphens(line, gray))
             hits: set[int] = set()
+            # Syllables of a verse sung to small notes (choirscan.cue) go on those notes
+            for g, (lo, hi, start, end, cue_slots) in cue_groups.items():
+                inside = [s for s in syllables if lo <= s.x <= hi]
+                normal = sum(1 for (m, o) in keys if m == g and start <= o < end)
+                if len(inside) <= normal:
+                    continue
+                syllables = [s for s in syllables if not lo <= s.x <= hi]
+                for syl, onset in _align(inside, cue_slots):
+                    for part in target_parts:
+                        note = cue_note_at(part, g, onset)
+                        if note is not None:
+                            for verse in verses:
+                                _add_lyric(note, verse, syl)
+                            hits.add(id(syl))
             for part_slots, group in groups.values():
                 for syl, (measure, onset) in _align(syllables, part_slots):
                     for part in group:
@@ -669,6 +686,49 @@ def _level(words: list[Word], staffs: list[StaffBox]) -> tuple[list[Word], list[
         half = max((b.bottom - b.top) - abs(b.tilt) * (b.right - b.left), 0.5 * (b.bottom - b.top)) / 2
         level_boxes.append(replace(b, top=middle - half, bottom=middle + half))
     return level_words, level_boxes
+
+
+def _cue_groups(
+    rec: Recognition, box: StaffBox, parts: list[ET.Element], xs: list[float]
+) -> dict[int, tuple[float, float, Fraction, Fraction, list[tuple[float, Fraction]]]]:
+    """The small notes of each bar of this staff: bar -> (left x, right x, start, end in
+    whole notes, [(x, onset)] of each small note)."""
+    by_bar: dict[int, list[NoteAnchor]] = {}
+    for a in rec.cue_anchors:
+        if a.system == box.system and a.part == box.slot:
+            g = rec.global_measure(box.slot, box.system, a.measure)
+            if g is not None:
+                by_bar.setdefault(g, []).append(a)
+    if not by_bar:
+        return {}
+    gaps = sorted(b - a for a, b in zip(xs, xs[1:]) if b > a)
+    pad = (gaps[len(gaps) // 2] if gaps else 40.0) * 0.5
+    out = {}
+    for g, anchors in by_bar.items():
+        anchors.sort(key=lambda a: a.onset)
+        x = [a.x for a in anchors]
+        end = anchors[-1].onset
+        for part in parts:
+            for n in cue_notes(part, g):
+                end = max(end, Fraction(n.get(CUE_ONSET)) + Fraction(n.get(CUE_LENGTH)))
+        slots = [(xx, a.onset) for xx, a in zip(_monotonic(x), anchors)]
+        out[g] = (min(x) - pad, max(x) + pad, anchors[0].onset, end, slots)
+    return out
+
+
+def cue_notes(part: ET.Element, measure: int) -> list[ET.Element]:
+    measures = part.findall("measure")
+    if measure >= len(measures):
+        return []
+    return [n for n in measures[measure].findall("note") if n.get(CUE_ONSET) is not None]
+
+
+def cue_note_at(part: ET.Element, measure: int, onset: Fraction) -> ET.Element | None:
+    """The small note (choirscan.cue) of a part that starts at `onset` in bar `measure`."""
+    for n in cue_notes(part, measure):
+        if Fraction(n.get(CUE_ONSET)) == onset:
+            return n
+    return None
 
 
 def _join_across_lines(parts: list[ET.Element]) -> None:

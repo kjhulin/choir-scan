@@ -105,7 +105,7 @@ class _Bar:
             elif el.tag == "forward":
                 t += int(el.findtext("duration", "0"))
             elif el.tag == "note":
-                if el.find("grace") is not None:
+                if el.find("grace") is not None or el.find("cue") is not None:
                     continue
                 if el.find("chord") is not None:
                     if self.notes:
@@ -175,7 +175,7 @@ def _options(bar: _Bar, note: ET.Element, anchor: Any) -> list[tuple[float, str,
 
 def _apply(bar: _Bar, changes: list[tuple[int, dict]]) -> ET.Element:
     m = copy.deepcopy(bar.el)
-    notes = [n for n in m.findall("note") if n.find("grace") is None]
+    notes = [n for n in m.findall("note") if n.find("grace") is None and n.find("cue") is None]
     groups: list[list[ET.Element]] = []
     for n in notes:
         if n.find("chord") is not None and groups:

@@ -208,7 +208,7 @@ object BarChoices {
                     "backup" -> t -= d
                     "forward" -> t += d
                     "note" -> {
-                        if (el.children("chord").isNotEmpty() || el.children("grace").isNotEmpty()) continue
+                        if (el.children("chord").isNotEmpty() || el.children("grace").isNotEmpty() || el.children("cue").isNotEmpty()) continue
                         if (el.children("rest").isEmpty()) seen.add(t)
                         t += d
                     }

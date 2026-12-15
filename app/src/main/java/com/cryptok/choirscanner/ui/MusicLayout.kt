@@ -77,7 +77,7 @@ data class MusicLayout(
 /** The "Music layout" panel under the player controls. [verses] is how many lyric verses the music has. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MusicLayoutPanel(layout: MusicLayout, verses: Int, hasMine: Boolean, onChange: (MusicLayout) -> Unit) {
+fun MusicLayoutPanel(layout: MusicLayout, verses: Int, hasMine: Boolean, verseRhythm: Boolean = false, onChange: (MusicLayout) -> Unit) {
     Card(Modifier.fillMaxWidth().padding(8.dp)) {
         Column(
             Modifier.padding(12.dp),
@@ -89,6 +89,13 @@ fun MusicLayoutPanel(layout: MusicLayout, verses: Int, hasMine: Boolean, onChang
             Choice("Lyrics", MusicLayout.Lyrics.entries, layout.lyrics, { it.label }) { onChange(layout.copy(lyrics = it)) }
             if (verses > 1) {
                 Choice("Verse", (0..verses).toList(), layout.verse.coerceAtMost(verses), { if (it == 0) "All" else "$it" }) { onChange(layout.copy(verse = it)) }
+                if (verseRhythm) {
+                    Text(
+                        "Some verses have their own rhythm here (small notes or extra syllables). " +
+                            "Pick a verse to hear its rhythm; All plays the normal notes.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             Choice("Lyric size", MusicLayout.TextSize.entries, layout.text, { it.label }) { onChange(layout.copy(text = it)) }
             Choice("Spacing", MusicLayout.Spacing.entries, layout.spacing, { it.label }) { onChange(layout.copy(spacing = it)) }

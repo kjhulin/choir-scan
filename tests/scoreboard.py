@@ -144,6 +144,12 @@ def _bars_of(stream_bars) -> list[list[tuple]]:
     return [sorted(k for n in bar for k in _key(n)) for bar in stream_bars]
 
 
+def _sung(n) -> bool:
+    """A note that takes time in the normal rhythm: not a grace note, not a small (cue) note
+    printed for one verse's rhythm."""
+    return not n.duration.isGrace and getattr(n.style, "noteSize", None) != "cue"
+
+
 def gt_bars(path: str, gt_codes: list) -> dict[str, list[list[tuple]]]:
     """{voice code: [sorted (onset in bar, midi, length) per bar]} from the answer key."""
     s = m21.converter.parse(path)
@@ -154,13 +160,13 @@ def gt_bars(path: str, gt_codes: list) -> dict[str, list[list[tuple]]]:
         meas = list(part.getElementsByClass("Measure"))
         vids = sorted({str(v.id) for mm in meas for v in mm.voices}, key=lambda x: (len(x), x))
         if len(codes) == 1:
-            out[codes[0]] = _bars_of([[n for n in mm.flatten().notes if not n.duration.isGrace] for mm in meas])
+            out[codes[0]] = _bars_of([[n for n in mm.flatten().notes if _sung(n)] for mm in meas])
             continue
         if not vids:  # two singers' notes written as chords: can't tell them apart, not scored
             continue
         for vid, code in zip(vids, codes):
             out[code] = _bars_of([[n for v in mm.voices if str(v.id) == vid for n in v.notes
-                                   if not n.duration.isGrace] for mm in meas])
+                                   if _sung(n)] for mm in meas])
     return out
 
 
@@ -221,7 +227,7 @@ def read_bars(path: str, voices: list[dict]) -> dict[str, tuple[str, list[list[t
     for part, v in zip(s.parts, voices):
         code = v["code"]
         meas = list(part.getElementsByClass("Measure"))
-        bars = _bars_of([[n for v_ in (mm.voices or [mm]) for n in v_.notes if not n.duration.isGrace] for mm in meas])
+        bars = _bars_of([[n for v_ in (mm.voices or [mm]) for n in v_.notes if _sung(n)] for mm in meas])
         out[code] = (v["id"], bars)
         if len(code) == 2 and code[0] in "SATB" and code[1] == "1":
             out.setdefault(code[0], (v["id"], bars))
@@ -252,7 +258,7 @@ def candidate_bars(full: str, cands: str) -> dict[tuple[str, int], list[list[tup
                 parts = list(m21.converter.parse(f.name).parts)
                 idx = [p.get("id") for p in sc.findall("part")].index(b["part"])
                 mm = list(parts[idx].getElementsByClass("Measure"))[b["measure"]]
-                keys.append(_bars_of([[n for v in (mm.voices or [mm]) for n in v.notes if not n.duration.isGrace]])[0])
+                keys.append(_bars_of([[n for v in (mm.voices or [mm]) for n in v.notes if _sung(n)]])[0])
             except Exception:  # noqa: BLE001  a reading that doesn't parse can't be the right one
                 keys.append(None)
             finally:
